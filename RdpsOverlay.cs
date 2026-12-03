@@ -114,8 +114,10 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     // of space. The gear sits immediately left of that.
     private const float GearInset = 6f + MinimizeWidth + 2f;
 
-    // The right-hand edge the picker and everything left of it are measured in from: the minimize button and the gear.
-    private const float MenuInset = GearInset + GearWidth;
+    // The right-hand edge the picker and everything left of it are measured in from: the minimize button, the gear, and
+    // a gap so the gear does not sit hard against the picker's chip.
+    private const float GearGap = 4f;
+    private const float MenuInset = GearInset + GearWidth + GearGap;
 
     // The drawn arrowheads and caret, in pixels rather than in font sizes - these are polygons now, not characters.
     // Sized to sit alongside the minimize mark's 13px arm without either looking like the bigger control.
