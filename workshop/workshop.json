@@ -2,7 +2,7 @@
   "title": "rDPS Meter",
   "description": null,
   "visibility": null,
-  "changeNote": "0.1.39 - Support for game v0.114.0 (beta). On v0.114.0 the Blocked meter counted every point of block twice, and damage soaked by Osty and Wuppy was not counted at all, because the game now works each hit out once before applying it. Both fixed. No change on the main branch. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.114.0.",
+  "changeNote": "0.1.40 - Window options. Drag the bottom-right corner to resize: sideways sets the width, upwards limits how many lines the window shows (the rest fold into a \"+N more\" line), and double-click resets. The new gear button in the header opens background opacity and scale sliders. The meter also remembers whether you last picked Total or Live, and opens on it in every new session and run. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.114.0.",
   "tags": null,
   "dependencies": null,
   "contentDescriptors": null
