@@ -197,6 +197,13 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     private Label _scaleValue = null!;
     private Button _resetSize = null!;
 
+    // Set when the popup opens, so it is placed under the gear then and stays put. Following the gear every frame
+    // made the scale slider unusable: scaling moves the gear, which moved the popup, which moved the slider under the
+    // pointer mid-drag. Nothing else can move the window while the popup is open - a click on the header closes it.
+    // Counts frames rather than being a flag: the popup is placed on the frame it opens and on the next, after Godot has
+    // laid it out once, in case its first measured size was not yet its real one.
+    private int _placeSettings;
+
     // The player's chosen size, scale and background opacity, restored from the config.
     private float _width = Mathf.Clamp(OverlayLayout.LoadWidth(DefaultWidth), MinWidth, MaxWidth);
     private int? _maxLines = OverlayLayout.LoadMaxLines() is int lines ? Math.Max(MinLines, lines) : null;
@@ -432,7 +439,11 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         gearGlyph.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         _gear.MouseEntered += () => gearGlyph.Tint(Colors.White);
         _gear.MouseExited += () => gearGlyph.Tint(TitleColor);
-        _gear.Pressed += () => _settings.Visible = !_settings.Visible;
+        _gear.Pressed += () =>
+        {
+            _settings.Visible = !_settings.Visible;
+            _placeSettings = _settings.Visible ? 2 : 0;
+        };
         _header.AddChild(_gear);
 
         _body = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -775,10 +786,12 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             _settings.Visible = false;
         }
 
-        if (!_settings.Visible)
+        if (!_settings.Visible || _placeSettings == 0)
         {
             return;
         }
+
+        _placeSettings--;
 
         // The gear's box on screen, out of the scaled layer and into the popup's unscaled one. Right-aligned under the
         // gear, flipping above it if the window sits too low for the popup to fit below.
