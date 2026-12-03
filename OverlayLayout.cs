@@ -14,10 +14,10 @@ internal enum MeterMode
 }
 
 /// <summary>
-/// Remembers how the player left the rDPS window - where they put it, which meter they were reading, and whether they
-/// had it collapsed - so it comes back the same way next session. Stored in the game's user data (not beside the
-/// read-only mod dll) as a tiny config file; a missing or unreadable file just means "no saved spot, use the default
-/// corner", the default meter, and open.
+/// Remembers how the player left the rDPS window - where they put it, which meter they were reading, whether they had
+/// it on Total or Live, and whether they had it collapsed - so it comes back the same way next session. Stored in the
+/// game's user data (not beside the read-only mod dll) as a tiny config file; a missing or unreadable file just means
+/// "no saved spot, use the default corner", the default meter on the run total, and open.
 /// </summary>
 internal static class OverlayLayout
 {
@@ -80,6 +80,28 @@ internal static class OverlayLayout
         }
 
         return config.GetValue(Section, "minimized").AsBool();
+    }
+
+    public static void SaveLiveView(bool live)
+    {
+        var config = Read();
+        config.SetValue(Section, "view", live ? "live" : "total");
+        config.Save(Path);
+    }
+
+    /// <summary>
+    /// Whether the player last chose Live over Total, defaulting to Total. Only those two are remembered: a picked
+    /// fight belongs to one run, so it means nothing to the next one, and picking one leaves this setting alone.
+    /// </summary>
+    public static bool LoadLiveView()
+    {
+        var config = new ConfigFile();
+        if (config.Load(Path) != Error.Ok || !config.HasSectionKey(Section, "view"))
+        {
+            return false;
+        }
+
+        return config.GetValue(Section, "view").AsString() == "live";
     }
 
     private static string Name(MeterMode mode)

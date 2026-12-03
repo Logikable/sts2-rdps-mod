@@ -3310,23 +3310,24 @@ internal static partial class SelfTest
     /// shortened toughest-first to about the length of one name so the dropdown stays readable.
     /// </summary>
     /// <summary>
-    /// The meter must open on the run total, not the live combat. Reads the caption off the live overlay once the
-    /// harness is in a fight, so it covers the view the picker is built with and the one a new run resets it to - the
-    /// two places a default could regress independently.
+    /// The meter must open on whichever of Total/Live the player last picked (Total if never), not on a fight or a
+    /// hard-coded default. Reads the caption off the live overlay once the harness is in a fight, so it covers the view
+    /// the picker is built with and the one a new run resets it to - the two places a default could regress
+    /// independently. Compared against the saved preference so the scenario passes whichever the tester left it on.
     /// </summary>
     private static bool DefaultViewScenario()
     {
         RdpsOverlayNode? overlay = RdpsOverlayNode.HarnessInstance;
         if (overlay == null)
         {
-            GD.Print("[RdpsMeter] Scenario 'Opens on the run total': FAIL (no overlay in the scene tree)");
+            GD.Print("[RdpsMeter] Scenario 'Opens on the saved view': FAIL (no overlay in the scene tree)");
             return false;
         }
 
-        string expected = Loc.T("view.total");
+        string expected = overlay.HarnessPreferredCaption;
         string actual = overlay.HarnessPickerCaption;
         bool ok = actual == expected;
-        GD.Print($"[RdpsMeter] Scenario 'Opens on the run total': {(ok ? "PASS" : "FAIL")}");
+        GD.Print($"[RdpsMeter] Scenario 'Opens on the saved view': {(ok ? "PASS" : "FAIL")}");
         if (!ok)
         {
             GD.Print($"[RdpsMeter]     picker caption: got '{actual}', expected '{expected}'");
@@ -3664,7 +3665,7 @@ internal static partial class SelfTest
             Expect("and shows nothing", foreignRows, 0m),
             Expect("but stays on screen", foreignStillShown ? 1m : 0m, 1m),
             Expect("even with nothing loaded", shownOnEmptyLedger ? 1m : 0m, 1m),
-            Expect("released back to the total", releasedCaption == Loc.T("view.total") ? 1m : 0m, 1m));
+            Expect("released back to the saved view", releasedCaption == overlay.HarnessPreferredCaption ? 1m : 0m, 1m));
 
     }
 

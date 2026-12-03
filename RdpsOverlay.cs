@@ -173,9 +173,13 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     private string? _bodySignature;
     private bool _clampPending;
 
-    // The picked view, which starts on the run total. When Combat, _viewKey is the chosen fight's combat key; it falls
-    // back to the total if that fight is no longer in the run (e.g. a new run wiped it).
-    private ViewKind _viewKind = ViewKind.Total;
+    // Total or Live, whichever the player last picked by hand, restored from the config. It is what the picker opens
+    // on, what a new run returns it to, and what a picked fight falls back to once it has left the run - so choosing
+    // Live once sticks across fights, runs and restarts. Picking a single fight never changes it.
+    private ViewKind _preferredView = OverlayLayout.LoadLiveView() ? ViewKind.Current : ViewKind.Total;
+
+    // The picked view. When Combat, _viewKey is the chosen fight's combat key.
+    private ViewKind _viewKind;
     private string? _viewKey;
 
     // Which meter the arrows have landed on. Restored from the config on the first frame, so the window comes back on
@@ -397,7 +401,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         if (generation != _generation)
         {
             _generation = generation;
-            _viewKind = ViewKind.Total;
+            _viewKind = _preferredView;
             _viewKey = null;
             _visuals.Clear();
             foreach (Node child in _list.GetChildren())
@@ -587,7 +591,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     }
 
     // The rows for the currently-picked view, updating the picker's caption to match. A picked fight that has since left
-    // the run (a new run wiped it) silently falls back to the total, the same view the picker starts on.
+    // the run (a new run wiped it) silently falls back to the preferred Total/Live, the same view the picker starts on.
     private IReadOnlyList<RdpsRow> SelectedView()
     {
         // The run history page drives the meter while it is up: the fight being looked at wins over the picked view,
@@ -608,17 +612,21 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
                 : ArchivedRun.SnapshotOf(fight.RunId ?? string.Empty, fightKey);
         }
 
+        if (_viewKind == ViewKind.Combat && (_viewKey is not string picked || !RunLedger.HasCombat(picked)))
+        {
+            _viewKind = _preferredView;
+            _viewKey = null;
+        }
+
         switch (_viewKind)
         {
             case ViewKind.Current:
                 _menu.Text = Loc.T("view.live");
                 return RunLedger.CurrentSnapshot();
-            case ViewKind.Combat when _viewKey is string key && RunLedger.HasCombat(key):
-                _menu.Text = CaptionFor(key);
-                return RunLedger.SnapshotOf(key);
+            case ViewKind.Combat:
+                _menu.Text = CaptionFor(_viewKey!);
+                return RunLedger.SnapshotOf(_viewKey!);
             default:
-                _viewKind = ViewKind.Total;
-                _viewKey = null;
                 _menu.Text = Loc.T("view.total");
                 return RunLedger.TotalSnapshot();
         }
@@ -636,6 +644,9 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     /// Harness-only: a shipped build has no reason to expose the picker's internals.
     /// </summary>
     internal string HarnessPickerCaption => _menu.Text;
+
+    /// <summary>The caption of whichever of Total/Live the player last picked, which is what the meter opens on.</summary>
+    internal string HarnessPreferredCaption => Loc.T(_preferredView == ViewKind.Current ? "view.live" : "view.total");
 
     /// <summary>The panel's laid-out width, so the self-test can check that content never reflows it.</summary>
     internal float HarnessPanelWidth => _panel.Size.X;
@@ -992,15 +1003,11 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         // is focused, so the picker never looks stuck.
         RunHistoryView.Release();
 
-        if (id == IdTotal)
+        if (id == IdTotal || id == IdCurrent)
         {
-            _viewKind = ViewKind.Total;
+            _viewKind = _preferredView = id == IdCurrent ? ViewKind.Current : ViewKind.Total;
             _viewKey = null;
-        }
-        else if (id == IdCurrent)
-        {
-            _viewKind = ViewKind.Current;
-            _viewKey = null;
+            OverlayLayout.SaveLiveView(id == IdCurrent);
         }
         else
         {
