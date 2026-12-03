@@ -104,6 +104,75 @@ internal static class OverlayLayout
         return config.GetValue(Section, "view").AsString() == "live";
     }
 
+    /// <summary>
+    /// The size the player dragged the window to: its width, and how many lines the body may show before the rest fold
+    /// into a "+N more" line. A null line cap means the window grows with what it is showing, which is the default.
+    /// </summary>
+    public static void SaveSize(float width, int? maxLines)
+    {
+        var config = Read();
+        config.SetValue(Section, "width", width);
+        config.SetValue(Section, "max_lines", maxLines ?? 0);
+        config.Save(Path);
+    }
+
+    public static float LoadWidth(float fallback)
+    {
+        return LoadFloat("width", fallback);
+    }
+
+    public static int? LoadMaxLines()
+    {
+        var config = new ConfigFile();
+        if (config.Load(Path) != Error.Ok || !config.HasSectionKey(Section, "max_lines"))
+        {
+            return null;
+        }
+
+        int lines = config.GetValue(Section, "max_lines").AsInt32();
+        return lines > 0 ? lines : null;
+    }
+
+    public static void SaveScale(float scale)
+    {
+        SaveFloat("scale", scale);
+    }
+
+    public static float LoadScale(float fallback)
+    {
+        return LoadFloat("scale", fallback);
+    }
+
+    /// <summary>The window background's opacity, 0 to 1. Only the background: text and bars always draw solid.</summary>
+    public static void SaveOpacity(float opacity)
+    {
+        SaveFloat("opacity", opacity);
+    }
+
+    public static float LoadOpacity(float fallback)
+    {
+        return LoadFloat("opacity", fallback);
+    }
+
+    private static void SaveFloat(string key, float value)
+    {
+        var config = Read();
+        config.SetValue(Section, key, value);
+        config.Save(Path);
+    }
+
+    private static float LoadFloat(string key, float fallback)
+    {
+        var config = new ConfigFile();
+        if (config.Load(Path) != Error.Ok || !config.HasSectionKey(Section, key))
+        {
+            return fallback;
+        }
+
+        float value = config.GetValue(Section, key).AsSingle();
+        return float.IsFinite(value) ? value : fallback;
+    }
+
     private static string Name(MeterMode mode)
     {
         return mode switch

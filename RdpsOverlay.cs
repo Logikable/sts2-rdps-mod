@@ -74,10 +74,26 @@ internal static class RdpsOverlay
 
 internal sealed partial class RdpsOverlayNode : CanvasLayer
 {
-    // One fixed width for both windows, so nothing reflows as names or numbers change and the hover breakdown lines up
-    // with the panel it came from; only the row count drives height. Anything too long for its column is cut short
-    // rather than allowed to widen the window, so every label in a row must either reserve a column or clip.
-    private const float Width = 320f;
+    // One width for both windows, so nothing reflows as names or numbers change and the hover breakdown lines up with
+    // the panel it came from. The width is the player's to choose - the corner grip drags it between these bounds - but
+    // never the content's: anything too long for its column is cut short rather than allowed to widen the window, so
+    // every label in a row must either reserve a column or clip. The minimum is what the header needs to keep its
+    // arrows, a few characters of title, the picker, the gear and the minimize button apart.
+    private const float DefaultWidth = 320f;
+    private const float MinWidth = 280f;
+    private const float MaxWidth = 640f;
+
+    // Height is the content's by default and the player's once they drag the grip up: a cap on how many lines the body
+    // shows, the rest folded into one "+N more" line. Counted in lines rather than pixels so it never cuts a row in
+    // half; LineStep is roughly one row plus its spacing, which is how far the grip must move to add or drop one. Below
+    // MinLines there is nothing left worth reading, so the cap stops there.
+    private const int MinLines = 3;
+    private const float LineStep = 24f;
+
+    // The options popup's two sliders, in percent.
+    private const float DefaultOpacity = 0.9f;
+    private const int MinScalePercent = 75;
+    private const int MaxScalePercent = 150;
 
     // Reserved columns for the two right-hand numbers. Generous enough that realistic tallies never reach the trim,
     // since the name beside them is the cheaper thing to shorten.
@@ -86,16 +102,20 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 
     // The header's zones, measured in from the right edge: the minimize button hard against the edge, the view picker
     // left of it, and left of that the meter title flanked by its arrows. Fixed sizes rather than a container, so
-    // neither a long fight name nor a long title can push the other around - or the window wider (see the Width note
-    // above). The picker is what gave up the room the minimize button needed, rather than the title: a fight's name
+    // neither a long fight name nor a long title can push the other around - or the window wider (see the DefaultWidth
+    // note above). The picker is what gave up the room the minimize button needed, rather than the title: a fight's name
     // already clips happily, while the title is the one thing here meant to be read at a glance.
     private const float MenuWidth = 96f;
     private const float ArrowWidth = 24f;
     private const float MinimizeWidth = 22f;
+    private const float GearWidth = 20f;
 
-    // The right-hand edge everything but the minimize button is measured in from: the window's own margin, the button,
-    // and a hair of space so the picker's chip does not touch it.
-    private const float MenuInset = 6f + MinimizeWidth + 2f;
+    // Where the gear's slot ends, measured in from the right: the window's own margin, the minimize button, and a hair
+    // of space. The gear sits immediately left of that.
+    private const float GearInset = 6f + MinimizeWidth + 2f;
+
+    // The right-hand edge the picker and everything left of it are measured in from: the minimize button and the gear.
+    private const float MenuInset = GearInset + GearWidth;
 
     // The drawn arrowheads and caret, in pixels rather than in font sizes - these are polygons now, not characters.
     // Sized to sit alongside the minimize mark's 13px arm without either looking like the bigger control.
@@ -160,6 +180,45 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     private MenuButton _menu = null!;
     private Button _minimize = null!;
     private MinimizeGlyph _glyph = null!;
+    private Button _gear = null!;
+    private ResizeGrip _grip = null!;
+    private StyleBoxFlat _panelStyle = null!;
+    private StyleBoxFlat _tooltipStyle = null!;
+
+    // The options popup lives on a layer of its own that is never scaled: dragging the scale slider would otherwise
+    // resize the slider under the pointer mid-drag.
+    private CanvasLayer _settingsLayer = null!;
+    private PanelContainer _settings = null!;
+    private HSlider _opacitySlider = null!;
+    private HSlider _scaleSlider = null!;
+    private Label _opacityLabel = null!;
+    private Label _opacityValue = null!;
+    private Label _scaleLabel = null!;
+    private Label _scaleValue = null!;
+    private Button _resetSize = null!;
+
+    // The player's chosen size, scale and background opacity, restored from the config.
+    private float _width = Mathf.Clamp(OverlayLayout.LoadWidth(DefaultWidth), MinWidth, MaxWidth);
+    private int? _maxLines = OverlayLayout.LoadMaxLines() is int lines ? Math.Max(MinLines, lines) : null;
+    private float _scale = Mathf.Clamp(
+        OverlayLayout.LoadScale(1f), MinScalePercent / 100f, MaxScalePercent / 100f);
+    private float _opacity = Mathf.Clamp(OverlayLayout.LoadOpacity(DefaultOpacity), 0f, 1f);
+
+    // How many lines the body would need with no cap at all - what a drag back down past the bottom compares against to
+    // hand the height back to the content. Set wherever the body is laid out.
+    private int _fullLines;
+
+    // The line standing in for the party rows a cap hides (co-op only; the solo breakdown builds its own), and the text
+    // it was last drawn with, so it is rebuilt only when that changes.
+    private Control? _moreRow;
+    private string? _moreSignature;
+
+    // The tooltip's own cap: as many lines as fit on the screen, so a long breakdown folds instead of running off it.
+    private int? _tooltipLines;
+
+    // What the window looked like when the grip was grabbed; a drag is measured from there.
+    private float _dragStartWidth;
+    private int _dragStartLines;
     private TriangleGlyph _caret = null!;
     private MarginContainer _body = null!;
     private VBoxContainer _list = null!;
@@ -228,10 +287,11 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             GrowVertical = Control.GrowDirection.End,
             OffsetTop = 144f,
             OffsetRight = -40f,
-            CustomMinimumSize = new Vector2(Width, 0f),
+            CustomMinimumSize = new Vector2(_width, 0f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        _panel.AddThemeStyleboxOverride("panel", WindowStyle());
+        _panelStyle = WindowStyle();
+        _panel.AddThemeStyleboxOverride("panel", _panelStyle);
 
         var root = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         root.AddThemeConstantOverride("separation", 0);
@@ -245,7 +305,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             CornerRadiusTopLeft = 5,
             CornerRadiusTopRight = 5,
         });
-        _header.Init(_panel, _ => OverlayLayout.SavePosition(OpenPosition));
+        _header.Init(_panel, _ => OverlayLayout.SavePosition(OpenPosition), () => ViewSize);
 
         // Which meter is being read, between the two arrows that page through them: the header's headline, so it is the
         // one thing in the window drawn large and in colour. It sits in the space left of the view picker and clips
@@ -354,6 +414,27 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         _minimize.MouseExited += () => _glyph.Tint(TitleColor);
         _header.AddChild(_minimize);
 
+        // The options gear, between the picker and the minimize button. Its mark is drawn like every other one here.
+        _gear = new Button
+        {
+            Flat = true,
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 1f,
+            OffsetLeft = -(GearInset + GearWidth),
+            OffsetRight = -GearInset,
+        };
+        var gearGlyph = new GearGlyph(TitleColor);
+        _gear.AddChild(gearGlyph);
+        gearGlyph.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _gear.MouseEntered += () => gearGlyph.Tint(Colors.White);
+        _gear.MouseExited += () => gearGlyph.Tint(TitleColor);
+        _gear.Pressed += () => _settings.Visible = !_settings.Visible;
+        _header.AddChild(_gear);
+
         _body = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         _body.AddThemeConstantOverride("margin_left", 10);
         _body.AddThemeConstantOverride("margin_right", 10);
@@ -368,6 +449,11 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         root.AddChild(_body);
         _panel.AddChild(root);
         AddChild(_panel);
+
+        // The resize grip: a layer child rather than a panel child, because the panel is a container and would stretch
+        // anything put in it over the whole window. Kept on the panel's bottom-right corner each frame.
+        _grip = new ResizeGrip(OnGripStart, OnGripDrag, OnGripEnd, ResetSize);
+        AddChild(_grip);
         ApplyMinimized();
 
         // Restore the last-used spot if there is one; otherwise the default top-right anchoring stands.
@@ -378,22 +464,34 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             _clampPending = true;
         }
 
+        ApplyScale(_scale, keepScreenSpot: false);
+
         // The hover breakdown: a matching floating window of the same table-with-bars rows, positioned by hand and
         // shown only while a row is hovered.
         _tooltip = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(Width, 0f),
+            CustomMinimumSize = new Vector2(_width, 0f),
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Visible = false,
         };
-        _tooltip.AddThemeStyleboxOverride("panel", WindowStyle(contentMargin: true));
+        _tooltipStyle = WindowStyle(contentMargin: true);
+        _tooltip.AddThemeStyleboxOverride("panel", _tooltipStyle);
         _tooltipList = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         _tooltipList.AddThemeConstantOverride("separation", 4);
         _tooltip.AddChild(_tooltipList);
         AddChild(_tooltip);
+
+        BuildSettings();
+        ApplyOpacity();
     }
 
     public override void _Process(double delta)
+    {
+        ProcessFrame();
+        PlaceChrome();
+    }
+
+    private void ProcessFrame()
     {
         // A new (or reloaded) run replaces the roster: drop the cached rows and player visuals so they rebuild for the
         // character being played now instead of lingering as the previous run's, and return the picker to the total.
@@ -411,6 +509,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             }
 
             _rows.Clear();
+            _moreRow = null;
             _bodySignature = null;
         }
 
@@ -428,6 +527,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             }
 
             _rows.Clear();
+            _moreRow = null;
             _bodySignature = null;
         }
 
@@ -446,6 +546,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             }
 
             _rows.Clear();
+            DropMoreRow();
             _bodySignature = null;
             _tooltipSignature = null;
         }
@@ -492,7 +593,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             // left by the difference. That only bit near the right edge, and faded to nothing about a window-and-a-
             // shift's width in from it - which is the "only on the right, and worse the further right" shape of it.
             Vector2 extent = _panel.GetCombinedMinimumSize();
-            Vector2 view = _panel.GetViewportRect().Size;
+            Vector2 view = ViewSize;
             _panel.Position = new Vector2(
                 Mathf.Clamp(_panel.Position.X, 0f, Mathf.Max(0f, view.X - extent.X)),
                 Mathf.Clamp(_panel.Position.Y, 0f, Mathf.Max(0f, view.Y - extent.Y)));
@@ -509,6 +610,13 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         if (_panel.Size.X > wanted.X || _panel.Size.Y > wanted.Y)
         {
             _panel.Size = wanted;
+        }
+
+        // The hover breakdown has the same one-way growth, and now a width that can be dragged narrower.
+        Vector2 tooltipWanted = _tooltip.GetCombinedMinimumSize();
+        if (_tooltip.Size.X > tooltipWanted.X || _tooltip.Size.Y > tooltipWanted.Y)
+        {
+            _tooltip.Size = tooltipWanted;
         }
 
         // Show every player with a tally, plus any live player yet to deal damage, so the party appears at zero from
@@ -556,16 +664,34 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 
         if (_solo)
         {
+            DropMoreRow();
             RenderBreakdownBody(ordered.Count > 0 ? ordered[0] : null);
             return;
         }
 
+        // A cap the party does not fit under shows the top rows and folds the rest into one line, so the header's total
+        // still adds up down the window. The folded line takes a slot of its own, so one fewer row is shown.
+        _fullLines = ordered.Count;
+        int shown = _maxLines is int cap && ordered.Count > cap ? cap - 1 : ordered.Count;
+
         var seen = new HashSet<ulong>();
         int index = 0;
+        decimal folded = 0m;
         foreach (ulong id in ordered)
         {
             seen.Add(id);
             Row widget = Ensure(id);
+            bool fits = index < shown;
+            widget.Container.Visible = fits;
+            if (!fits)
+            {
+                folded += Value(_snapshot.GetValueOrDefault(id));
+                if (_hovered == id)
+                {
+                    _hovered = null;
+                }
+            }
+
             decimal value = Value(_snapshot.GetValueOrDefault(id));
             bool cost = value < 0m;
             if (widget.ShowingCost != cost)
@@ -587,7 +713,105 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             _rows.Remove(netId);
         }
 
+        if (shown < ordered.Count)
+        {
+            int hidden = ordered.Count - shown;
+            string signature = $"{hidden}|{Round(folded)}|{Percent(Math.Max(0m, folded), gained)}";
+            if (signature != _moreSignature || _moreRow == null)
+            {
+                DropMoreRow();
+                _moreRow = MoreRow(hidden, Round(folded).ToString(), Percent(Math.Max(0m, folded), gained));
+                _list.AddChild(_moreRow);
+                _moreSignature = signature;
+            }
+
+            _list.MoveChild(_moreRow, _list.GetChildCount() - 1);
+        }
+        else
+        {
+            DropMoreRow();
+        }
+
         UpdateTooltip();
+    }
+
+    // Take the co-op "+N more" line away, if it is up.
+    private void DropMoreRow()
+    {
+        if (_moreRow != null)
+        {
+            if (_moreRow.GetParent() == _list)
+            {
+                _list.RemoveChild(_moreRow);
+            }
+
+            _moreRow.QueueFree();
+            _moreRow = null;
+        }
+
+        _moreSignature = null;
+    }
+
+    /// <summary>
+    /// The size of the screen in the layer's own units. The layer is scaled by the player's chosen scale, so every
+    /// position here - the panel's, the tooltip's, a drag's - is in pixels divided by it, and so must the screen be
+    /// that they are clamped against.
+    /// </summary>
+    private Vector2 ViewSize => GetViewport().GetVisibleRect().Size / _scale;
+
+    // The pieces that are not inside the panel, and so do not follow it on their own: the grip on its bottom-right
+    // corner, and the options popup under the gear. Both go away with the body - collapsed, or no window at all.
+    private void PlaceChrome()
+    {
+        bool open = _panel.Visible && !_minimized;
+        _grip.Visible = open;
+        if (open)
+        {
+            _grip.Position = _panel.Position + _panel.Size - _grip.Size - new Vector2(2f, 2f);
+        }
+
+        if (!open)
+        {
+            _settings.Visible = false;
+        }
+
+        if (!_settings.Visible)
+        {
+            return;
+        }
+
+        // The gear's box on screen, out of the scaled layer and into the popup's unscaled one. Right-aligned under the
+        // gear, flipping above it if the window sits too low for the popup to fit below.
+        Rect2 gear = _gear.GetGlobalRect();
+        Vector2 gearTopLeft = gear.Position * _scale;
+        Vector2 gearBottomRight = gear.End * _scale;
+        Vector2 size = _settings.GetCombinedMinimumSize();
+        Vector2 screen = GetViewport().GetVisibleRect().Size;
+        float x = Mathf.Clamp(gearBottomRight.X - size.X, 0f, Mathf.Max(0f, screen.X - size.X));
+        float y = gearBottomRight.Y + 4f;
+        if (y + size.Y > screen.Y)
+        {
+            y = Mathf.Max(0f, gearTopLeft.Y - size.Y - 4f);
+        }
+
+        _settings.Position = new Vector2(x, y);
+    }
+
+    // A click anywhere but the popup or its gear closes the popup. Read here, before the GUI sees it, and never
+    // consumed: the click still goes on to whatever it was aimed at.
+    public override void _Input(InputEvent @event)
+    {
+        if (@event is not InputEventMouseButton { Pressed: true } click || _settings == null || !_settings.Visible)
+        {
+            return;
+        }
+
+        Rect2 gear = _gear.GetGlobalRect();
+        var gearOnScreen = new Rect2(gear.Position * _scale, gear.Size * _scale);
+        if (!_settings.GetGlobalRect().HasPoint(click.Position) && !gearOnScreen.HasPoint(click.Position))
+        {
+            _settings.Visible = false;
+        }
     }
 
     // The rows for the currently-picked view, updating the picker's caption to match. A picked fight that has since left
@@ -694,7 +918,48 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     /// <summary>The mark's drawn size, which must not depend on which state is showing.</summary>
     internal Vector2 HarnessMarkSize => _glyph.MarkSize;
 
-    internal Vector2 HarnessViewport => _panel.GetViewportRect().Size;
+    internal Vector2 HarnessViewport => ViewSize;
+
+    /// <summary>
+    /// The default width, height, scale and opacity, in memory only, so the geometry checks do not depend on how the
+    /// tester left their own window. Nothing is written to the config.
+    /// </summary>
+    internal void HarnessUseDefaultLayout()
+    {
+        SetWidth(DefaultWidth);
+        SetMaxLines(null);
+        ApplyScale(1f, keepScreenSpot: false);
+        _opacity = DefaultOpacity;
+        ApplyOpacity();
+    }
+
+    /// <summary>Drags the grip by this much from where it is now, without saving the result.</summary>
+    internal void HarnessDragGrip(Vector2 moved)
+    {
+        OnGripStart();
+        OnGripDrag(moved);
+    }
+
+    internal int? HarnessMaxLines => _maxLines;
+
+    internal float HarnessTooltipWidth => _tooltip.CustomMinimumSize.X;
+
+    internal bool HarnessGearVisible => _gear.Visible;
+
+    internal bool HarnessGripVisible => _grip.Visible;
+
+    /// <summary>The body's shown lines, top to bottom, as each one's name and number.</summary>
+    internal IReadOnlyList<(string Name, string Value)> HarnessBodyLines()
+    {
+        var lines = new List<(string, string)>();
+        foreach (Control line in _list.GetChildren().OfType<Control>().Where(c => c.Visible && !c.IsQueuedForDeletion()))
+        {
+            List<Label> labels = line.FindChildren("*", nameof(Label), recursive: true, owned: false).OfType<Label>().ToList();
+            lines.Add((labels.ElementAtOrDefault(0)?.Text ?? string.Empty, labels.ElementAtOrDefault(1)?.Text ?? string.Empty));
+        }
+
+        return lines;
+    }
 
     /// <summary>Puts the window somewhere known, so a position-sensitive check is not at the mercy of the real config.</summary>
     internal void HarnessPlace(Vector2 position)
@@ -786,7 +1051,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     internal (IReadOnlyList<string> Sections, bool SplitBars) HarnessBreakdown(RdpsRow row)
     {
         var list = new VBoxContainer();
-        RebuildBreakdown(list, row, Colors.White, damageHeader: true);
+        RebuildBreakdown(list, row, Colors.White, damageHeader: true, cap: null);
 
         var sections = new List<string>();
         bool split = false;
@@ -895,7 +1160,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 
         return minimized
             ? new Vector2((left + MinimizedSide - right) / 2f, (top + MinimizedSide - bottom) / 2f)
-            : new Vector2(Width - right - 6f - MinimizeWidth / 2f, top + HeaderHeight / 2f);
+            : new Vector2(_width - right - 6f - MinimizeWidth / 2f, top + HeaderHeight / 2f);
     }
 
     /// <summary>How far a window in this state sits from where the same window would sit open.</summary>
@@ -922,12 +1187,13 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         _next.Visible = !_minimized;
         _menu.Visible = !_minimized;
         _title.Visible = !_minimized;
+        _gear.Visible = !_minimized;
 
         // Both the panel and the header are pinned, so the square holds whichever of the two the layout settles from,
         // and neither is allowed to decide the shape alone. The header's share is the square less the window border,
         // read from the stylebox so the square is exactly MinimizedSide however thick that border is.
         StyleBox border = _panel.GetThemeStylebox("panel");
-        _panel.CustomMinimumSize = _minimized ? new Vector2(MinimizedSide, MinimizedSide) : new Vector2(Width, 0f);
+        _panel.CustomMinimumSize = _minimized ? new Vector2(MinimizedSide, MinimizedSide) : new Vector2(_width, 0f);
         _header.CustomMinimumSize = new Vector2(
             0f,
             _minimized ? MinimizedSide - border.GetMargin(Side.Top) - border.GetMargin(Side.Bottom) : HeaderHeight);
@@ -939,6 +1205,272 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         _minimize.OffsetRight = _minimized ? 0f : -6f;
 
         _glyph.SetPlus(_minimized);
+    }
+
+    // The grip was grabbed. The window leaves its anchors first: anchored to the right edge it would grow leftwards,
+    // away from the grip, instead of following it.
+    private void OnGripStart()
+    {
+        _header.Detach();
+        _dragStartWidth = _width;
+        _dragStartLines = Math.Min(_maxLines ?? int.MaxValue, _fullLines);
+    }
+
+    // Sideways is width, clamped to the bounds and to the screen's right edge. Up and down is lines, a whole one per
+    // LineStep. Dragging down to or past everything there is to show hands the height back to the content, so the
+    // window goes on growing as sources are added - the default it started with.
+    private void OnGripDrag(Vector2 moved)
+    {
+        float room = Math.Max(MinWidth, Math.Min(MaxWidth, ViewSize.X - _panel.Position.X));
+        SetWidth(Mathf.Clamp(Mathf.Round(_dragStartWidth + moved.X), MinWidth, room));
+
+        int lines = _dragStartLines + (int)Mathf.Round(moved.Y / LineStep);
+        SetMaxLines(lines >= _fullLines ? null : Math.Max(MinLines, lines));
+    }
+
+    private void OnGripEnd()
+    {
+        OverlayLayout.SaveSize(_width, _maxLines);
+        OverlayLayout.SavePosition(OpenPosition);
+    }
+
+    // Back to the default width, growing with its content. Double-clicking the grip does this, as does the options
+    // popup's button; neither touches scale, which has its own slider.
+    private void ResetSize()
+    {
+        SetWidth(DefaultWidth);
+        SetMaxLines(null);
+        OverlayLayout.SaveSize(_width, _maxLines);
+        _clampPending = true;
+    }
+
+    private void SetWidth(float width)
+    {
+        _width = width;
+        _tooltip.CustomMinimumSize = new Vector2(_width, 0f);
+        if (!_minimized)
+        {
+            _panel.CustomMinimumSize = new Vector2(_width, 0f);
+        }
+    }
+
+    // A new cap redraws the body: the cached breakdown was laid out under the old one.
+    private void SetMaxLines(int? lines)
+    {
+        if (lines == _maxLines)
+        {
+            return;
+        }
+
+        _maxLines = lines;
+        _bodySignature = null;
+    }
+
+    /// <summary>
+    /// Scales the whole meter - panel, grip and hover breakdown - by scaling the layer they are drawn on, so the layout
+    /// inside keeps every one of its proportions and the mouse still lands where it is drawn.
+    ///
+    /// A layer's anchors do not scale with it: an anchored control is placed against the unscaled screen and then
+    /// scaled, so a window anchored to the right edge would be pushed off it by any scale above one. So at any scale but
+    /// one the window is placed by position instead, starting where the anchors would have put it. A window that
+    /// already has a position keeps its top-left corner on the same spot of the screen through the change.
+    /// </summary>
+    private void ApplyScale(float scale, bool keepScreenSpot)
+    {
+        float before = Scale.X;
+        _scale = scale;
+        Scale = new Vector2(scale, scale);
+
+        if (_header.IsDetached)
+        {
+            if (keepScreenSpot && before > 0f)
+            {
+                _panel.Position *= before / scale;
+            }
+        }
+        else if (!Mathf.IsEqualApprox(scale, 1f))
+        {
+            float side = _minimized ? MinimizedSide : _width;
+            FreePosition(_panel, new Vector2(ViewSize.X - 40f - side, 144f));
+            _header.MarkDetached();
+        }
+
+        _clampPending = true;
+    }
+
+    // Only the windows' backgrounds fade: text and bars stay solid, so a nearly see-through meter is still readable.
+    private void ApplyOpacity()
+    {
+        _panelStyle.BgColor = new Color(_panelStyle.BgColor, _opacity);
+        _tooltipStyle.BgColor = new Color(_tooltipStyle.BgColor, _opacity);
+    }
+
+    /// <summary>
+    /// The options popup the gear opens: background opacity and scale, each a slider with its value beside its name,
+    /// and a button that puts the window's size back. Built on its own unscaled layer above the meter's (see
+    /// _settingsLayer), and in the window's own style.
+    /// </summary>
+    private void BuildSettings()
+    {
+        _settingsLayer = new CanvasLayer { Layer = Layer + 1 };
+        AddChild(_settingsLayer);
+
+        _settings = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(220f, 0f),
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            Visible = false,
+        };
+        StyleBoxFlat style = WindowStyle(contentMargin: true);
+        style.ContentMarginLeft = 12f;
+        style.ContentMarginRight = 12f;
+        style.ContentMarginTop = 10f;
+        style.ContentMarginBottom = 10f;
+        _settings.AddThemeStyleboxOverride("panel", style);
+
+        var column = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        column.AddThemeConstantOverride("separation", 6);
+
+        (_opacityLabel, _opacityValue, _opacitySlider) = SliderRow(column, 0, 100, Mathf.RoundToInt(_opacity * 100f));
+        (_scaleLabel, _scaleValue, _scaleSlider) =
+            SliderRow(column, MinScalePercent, MaxScalePercent, Mathf.RoundToInt(_scale * 100f));
+
+        _resetSize = new Button
+        {
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            Flat = false,
+            ClipText = true,
+        };
+        _resetSize.AddThemeFontSizeOverride("font_size", 13);
+        _resetSize.AddThemeColorOverride("font_color", new Color(1f, 1f, 1f, 0.9f));
+        _resetSize.AddThemeColorOverride("font_hover_color", Colors.White);
+        _resetSize.AddThemeColorOverride("font_pressed_color", Colors.White);
+        _resetSize.AddThemeStyleboxOverride("normal", ButtonStyle(0.12f));
+        _resetSize.AddThemeStyleboxOverride("hover", ButtonStyle(0.22f));
+        _resetSize.AddThemeStyleboxOverride("pressed", ButtonStyle(0.30f));
+        _resetSize.Pressed += ResetSize;
+        column.AddChild(_resetSize);
+
+        _settings.AddChild(column);
+        _settingsLayer.AddChild(_settings);
+
+        // Hooked up only now, so setting each slider's starting value above did not write it straight back to the file.
+        _opacitySlider.ValueChanged += value =>
+        {
+            _opacity = (float)value / 100f;
+            ApplyOpacity();
+            OverlayLayout.SaveOpacity(_opacity);
+            LabelSettings();
+        };
+        _scaleSlider.ValueChanged += value =>
+        {
+            ApplyScale((float)value / 100f, keepScreenSpot: true);
+            OverlayLayout.SaveScale(_scale);
+            OverlayLayout.SavePosition(OpenPosition);
+            LabelSettings();
+        };
+
+        LabelSettings();
+    }
+
+    // The popup's text, in the player's language. Called on building it, on each slider move and on a language switch.
+    private void LabelSettings()
+    {
+        _opacityLabel.Text = Loc.T("settings.opacity");
+        _scaleLabel.Text = Loc.T("settings.scale");
+        _resetSize.Text = Loc.T("settings.reset_size");
+        _opacityValue.Text = $"{Mathf.RoundToInt((float)_opacitySlider.Value)}%";
+        _scaleValue.Text = $"{Mathf.RoundToInt((float)_scaleSlider.Value)}%";
+        Loc.ApplyFont(_opacityLabel, "font");
+        Loc.ApplyFont(_scaleLabel, "font");
+        Loc.ApplyFont(_resetSize, "font");
+    }
+
+    // A name on the left, its value on the right, and the slider under both.
+    private static (Label Name, Label Value, HSlider Slider) SliderRow(VBoxContainer column, int min, int max, int value)
+    {
+        var line = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        Label name = OverlayLabel(string.Empty);
+        name.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        name.ClipText = true;
+        name.AddThemeFontSizeOverride("font_size", 14);
+        Label shown = OverlayLabel(string.Empty);
+        shown.AddThemeFontSizeOverride("font_size", 14);
+        shown.AddThemeColorOverride("font_color", new Color(1f, 1f, 1f, 0.7f));
+        line.AddChild(name);
+        line.AddChild(shown);
+        column.AddChild(line);
+
+        var slider = new HSlider
+        {
+            MinValue = min,
+            MaxValue = max,
+            Step = 5,
+            Value = Math.Clamp(value, min, max),
+            FocusMode = Control.FocusModeEnum.None,
+            MouseFilter = Control.MouseFilterEnum.Stop,
+            CustomMinimumSize = new Vector2(0f, 18f),
+        };
+        StyleSlider(slider);
+        column.AddChild(slider);
+        return (name, shown, slider);
+    }
+
+    // Drawn entirely from the meter's own styles rather than the game's theme, which was never meant for this window:
+    // a faint track, the filled part in the title's blue, and a round grabber.
+    private static void StyleSlider(HSlider slider)
+    {
+        var track = new StyleBoxFlat
+        {
+            BgColor = new Color(1f, 1f, 1f, 0.15f),
+            ContentMarginTop = 2f,
+            ContentMarginBottom = 2f,
+        };
+        track.SetCornerRadiusAll(2);
+        var filled = new StyleBoxFlat
+        {
+            BgColor = new Color(TitleColor, 0.8f),
+            ContentMarginTop = 2f,
+            ContentMarginBottom = 2f,
+        };
+        filled.SetCornerRadiusAll(2);
+        var filledHover = (StyleBoxFlat)filled.Duplicate();
+        filledHover.BgColor = TitleColor;
+
+        slider.AddThemeStyleboxOverride("slider", track);
+        slider.AddThemeStyleboxOverride("grabber_area", filled);
+        slider.AddThemeStyleboxOverride("grabber_area_highlight", filledHover);
+        slider.AddThemeIconOverride("grabber", Dot(12, new Color(0.85f, 0.9f, 1f)));
+        slider.AddThemeIconOverride("grabber_highlight", Dot(12, Colors.White));
+    }
+
+    // A filled circle as a texture, for the slider's grabber: the one place Godot wants an icon rather than a style, so
+    // the circle is painted into an image instead of typed or loaded.
+    private static ImageTexture Dot(int size, Color color)
+    {
+        Image image = Image.CreateEmpty(size, size, false, Image.Format.Rgba8);
+        float radius = size / 2f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float distance = new Vector2(x + 0.5f - radius, y + 0.5f - radius).Length();
+                float alpha = Mathf.Clamp(radius - distance, 0f, 1f);
+                image.SetPixel(x, y, new Color(color, color.A * alpha));
+            }
+        }
+
+        return ImageTexture.CreateFromImage(image);
+    }
+
+    private static StyleBoxFlat ButtonStyle(float alpha)
+    {
+        StyleBoxFlat style = ToggleStyle(alpha);
+        style.ContentMarginRight = 6;
+        style.ContentMarginTop = 3;
+        style.ContentMarginBottom = 3;
+        return style;
     }
 
     // Page to the next meter and remember it, wrapping at either end so both arrows always reach everything.
@@ -1070,7 +1602,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         // The same chain a table row resolves through, rather than the live cache alone - solo is the one layout where
         // this colour is the whole window, and a restored run has no live player to read it off.
         Color color = netId is ulong owner ? VisualFor(owner).Color : UnknownPlayerColor;
-        RebuildBreakdown(_list, row, color, damageHeader: false);
+        _fullLines = RebuildBreakdown(_list, row, color, damageHeader: false, _maxLines);
     }
 
     /// <summary>
@@ -1097,19 +1629,28 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         }
 
         RdpsRow? row = _snapshot.GetValueOrDefault(netId);
+        Vector2 viewport = ViewSize;
+
+        // The breakdown is capped at what fits on the screen, not at the window's own cap: in a party the window holds
+        // at most four rows, and a cap the player set to trim those would leave a breakdown with nothing in it.
+        int fit = Math.Max(MinLines, (int)((viewport.Y - 24f) / LineStep));
+        if (fit != _tooltipLines)
+        {
+            _tooltipLines = fit;
+            _tooltipSignature = null;
+        }
 
         // Rebuild the breakdown rows only when the content actually changes, so a still hover costs nothing.
         string signature = Signature(netId, row);
         if (signature != _tooltipSignature)
         {
-            RebuildBreakdown(_tooltipList, row, widget.Color, damageHeader: true);
+            RebuildBreakdown(_tooltipList, row, widget.Color, damageHeader: true, _tooltipLines);
             _tooltipSignature = signature;
         }
 
         _tooltip.Visible = true;
 
         // Sit to the right of the main window, level with the hovered row, flipping to the left if there is no room.
-        Vector2 viewport = _panel.GetViewportRect().Size;
         float x = _panel.GlobalPosition.X + _panel.Size.X + 6f;
         if (x + _tooltip.Size.X > viewport.X)
         {
@@ -1132,7 +1673,9 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     // the block this player put on teammates and the block teammates put on them. It credits like rDPS - a Defend you
     // played for somebody else is yours - so it keeps both sections and the split bars, which alone simply come out
     // empty and unsplit, there being nobody else involved.
-    private void RebuildBreakdown(VBoxContainer list, RdpsRow? row, Color color, bool damageHeader)
+    //
+    // Returns how many lines the breakdown would take with no cap, and draws at most `cap` of them (see Layout).
+    private int RebuildBreakdown(VBoxContainer list, RdpsRow? row, Color color, bool damageHeader, int? cap)
     {
         while (list.GetChildCount() > 0)
         {
@@ -1145,26 +1688,98 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         if (row == null)
         {
             list.AddChild(SectionHeader(Loc.T(block ? "empty.block" : "empty")));
-            return;
+            return 1;
         }
 
+        var sections = new List<Section>();
         if (block)
         {
-            AddItemSection(list, Items(row.Blocked), color, damageHeader ? Loc.T("section.block") : null, split: true);
-            AddEffectSection(list, Loc.T("section.block.given"), Combine(row.BlockGivenBy), "+", color);
-            AddEffectSection(list, Loc.T("section.block.received"), Combine(row.BlockReceivedBy), "-", color);
-            return;
+            AddSection(sections, ItemSection(Items(row.Blocked), color, damageHeader ? Loc.T("section.block") : null, split: true));
+            AddSection(sections, EffectSection(Loc.T("section.block.given"), Combine(row.BlockGivenBy), "+", color));
+            AddSection(sections, EffectSection(Loc.T("section.block.received"), Combine(row.BlockReceivedBy), "-", color));
+            return Layout(list, sections, cap);
         }
 
         bool credited = _mode == MeterMode.Rdps;
-        AddItemSection(list, Items(row.Dealt), color, damageHeader ? Loc.T("section.damage") : null, credited);
-        if (!credited)
+        AddSection(sections, ItemSection(Items(row.Dealt), color, damageHeader ? Loc.T("section.damage") : null, credited));
+        if (credited)
         {
-            return;
+            AddSection(sections, EffectSection(Loc.T("section.given"), Combine(row.GivenBy), "+", color));
+            AddSection(sections, EffectSection(Loc.T("section.received"), Combine(row.ReceivedBy), "-", color));
         }
 
-        AddEffectSection(list, Loc.T("section.given"), Combine(row.GivenBy), "+", color);
-        AddEffectSection(list, Loc.T("section.received"), Combine(row.ReceivedBy), "-", color);
+        return Layout(list, sections, cap);
+    }
+
+    /// <summary>
+    /// One titled list in a breakdown, described rather than built, so the layout can decide how much of it to draw
+    /// before anything is made: how many entries it has, how to build entry i, and how to build the "+N more" line that
+    /// stands in for every entry from i on.
+    /// </summary>
+    private sealed record Section(string? Header, int Count, Func<int, Control> Item, Func<int, Control> More);
+
+    private static void AddSection(List<Section> sections, Section? section)
+    {
+        if (section != null)
+        {
+            sections.Add(section);
+        }
+    }
+
+    /// <summary>
+    /// Draws the sections into the list, at most `cap` lines of them, and returns how many lines they would take
+    /// uncapped. Headers always stay - a number under no heading cannot be read - so the cap is spent on entries, handed
+    /// out one at a time across the sections in turn so each keeps its biggest few rather than the first section taking
+    /// everything. A section that does not get all of its entries spends its last line on "+N more", which carries the
+    /// rest's combined number so the section still adds up; it never folds a single entry, which would cost the line
+    /// it saves. Every section keeps at least that one line, even where that runs over the cap.
+    /// </summary>
+    private static int Layout(VBoxContainer list, List<Section> sections, int? cap)
+    {
+        int headers = sections.Count(s => s.Header != null);
+        int full = headers + sections.Sum(s => s.Count);
+        int[] limits = sections.Select(s => s.Count).ToArray();
+        if (cap is int max && full > max)
+        {
+            int budget = Math.Max(sections.Count, max - headers);
+            Array.Clear(limits);
+            bool gave = true;
+            while (budget > 0 && gave)
+            {
+                gave = false;
+                for (int i = 0; i < sections.Count && budget > 0; i++)
+                {
+                    if (limits[i] < sections[i].Count)
+                    {
+                        limits[i]++;
+                        budget--;
+                        gave = true;
+                    }
+                }
+            }
+        }
+
+        for (int i = 0; i < sections.Count; i++)
+        {
+            Section section = sections[i];
+            if (section.Header != null)
+            {
+                list.AddChild(SectionHeader(section.Header));
+            }
+
+            int shown = limits[i] < section.Count ? limits[i] - 1 : section.Count;
+            for (int j = 0; j < shown; j++)
+            {
+                list.AddChild(section.Item(j));
+            }
+
+            if (shown < section.Count)
+            {
+                list.AddChild(section.More(shown));
+            }
+        }
+
+        return full;
     }
 
     // Drop the entries that round to nothing, so a sliver of a share never takes a row to say "0".
@@ -1174,37 +1789,41 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         return items.Where(i => Round(i.Amount) != 0m).ToList();
     }
 
-    private static void AddItemSection(
-        VBoxContainer list, List<(string Name, decimal Amount, decimal Buff)> items, Color color, string? header, bool split)
+    private static Section? ItemSection(
+        List<(string Name, decimal Amount, decimal Buff)> items, Color color, string? header, bool split)
     {
         if (items.Count == 0)
         {
-            return;
+            return null;
         }
 
         decimal max = Math.Max(1m, items.Max(i => Math.Abs(i.Amount)));
         decimal total = items.Sum(i => Math.Max(0m, i.Amount));
-        if (header != null)
-        {
-            list.AddChild(SectionHeader(header));
-        }
 
-        foreach ((string name, decimal amount, decimal buff) in items)
+        Control Item(int index)
         {
+            (string name, decimal amount, decimal buff) = items[index];
             if (amount < 0m)
             {
                 // A cost: no own-versus-teammate split, since the received section below already says whose it was.
-                list.AddChild(BarRow(
-                    SourceName(name), Round(amount).ToString(), string.Empty, CostBackground(-amount, max, color), CostTextColor));
-                continue;
+                return BarRow(
+                    SourceName(name), Round(amount).ToString(), string.Empty, CostBackground(-amount, max, color), CostTextColor);
             }
 
             // Always the split bar, with nothing split off it on the aDPS meter. Drawing that one solid instead would
             // tint it differently: the split bar's own segment sits over the fainter one behind it, and two translucent
             // layers of a colour do not composite to the same shade as one.
             Control bar = SplitBackground(split ? amount - buff : amount, amount, max, color);
-            list.AddChild(BarRow(SourceName(name), Round(amount).ToString(), Percent(amount, total), bar));
+            return BarRow(SourceName(name), Round(amount).ToString(), Percent(amount, total), bar);
         }
+
+        Control More(int from)
+        {
+            decimal rest = items.Skip(from).Sum(i => i.Amount);
+            return MoreRow(items.Count - from, Round(rest).ToString(), Percent(Math.Max(0m, rest), total));
+        }
+
+        return new Section(header, items.Count, Item, More);
     }
 
     // A row's label. Most sources arrive already localized from the game (a card, potion or relic title); a power the
@@ -1227,36 +1846,55 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             .ToList();
     }
 
-    private static void AddEffectSection(
-        VBoxContainer list, string title, List<(string Effect, decimal Amount)> items, string sign, Color color)
+    private static Section? EffectSection(
+        string title, List<(string Effect, decimal Amount)> items, string sign, Color color)
     {
         if (items.Count == 0)
         {
-            return;
+            return null;
         }
 
         decimal max = Math.Max(1m, items.Max(i => Math.Abs(i.Amount)));
         decimal total = items.Sum(i => Math.Max(0m, i.Amount));
-        list.AddChild(SectionHeader(title));
-        foreach ((string effect, decimal amount) in items)
+
+        Control Item(int index)
         {
+            (string effect, decimal amount) = items[index];
             if (amount >= 0m)
             {
-                list.AddChild(BarRow(SourceName(effect), sign + Round(amount), Percent(amount, total), EffectBackground(amount, max, color)));
-                continue;
+                return BarRow(SourceName(effect), sign + Round(amount), Percent(amount, total), EffectBackground(amount, max, color));
             }
 
             // A cost keeps its outline wherever it appears. Its number is what it does to this player's total: a cost
             // given away takes it down and reads red, while a teammate's cost received comes back off the Blocked
             // section above, so it reads "+" in plain white.
             bool takesAway = sign == "+";
-            list.AddChild(BarRow(
+            return BarRow(
                 SourceName(effect),
                 (takesAway ? "-" : "+") + Round(-amount),
                 string.Empty,
                 CostBackground(-amount, max, color),
-                takesAway ? CostTextColor : null));
+                takesAway ? CostTextColor : null);
         }
+
+        // The folded rest reads with the section's own sign, the way each entry it replaces did.
+        Control More(int from)
+        {
+            decimal rest = items.Skip(from).Sum(i => i.Amount);
+            string value = rest >= 0m ? sign + Round(rest) : Round(rest).ToString();
+            return MoreRow(items.Count - from, value, Percent(Math.Max(0m, rest), total));
+        }
+
+        return new Section(title, items.Count, Item, More);
+    }
+
+    // The line standing in for entries a cap folded away: how many, and their combined number, dimmed so it does not read
+    // as one more source. No bar - its length would compare a sum against single entries.
+    private static Control MoreRow(int count, string valueText, string percentText)
+    {
+        Control row = BarRow(Loc.T("more", count), valueText, percentText, new Control { MouseFilter = Control.MouseFilterEnum.Ignore });
+        row.Modulate = new Color(1f, 1f, 1f, 0.65f);
+        return row;
     }
 
     private static string Percent(decimal amount, decimal total)
@@ -1474,6 +2112,10 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         Loc.ApplyFont(_title, "font");
         Loc.ApplyFont(_menu, "font");
         Loc.ApplyFont(_menu.GetPopup(), "font");
+        if (_resetSize != null)
+        {
+            LabelSettings();
+        }
     }
 
     // The header's Total/Live button: a rounded chip that brightens on hover and press. Filled and outlined firmly
@@ -1853,6 +2495,130 @@ internal sealed partial class MinimizeGlyph : Control
 }
 
 /// <summary>
+/// The options gear, drawn like the header's other marks rather than typed: a ring, with teeth as short bars standing
+/// out from it. Drawn as strokes rather than one filled outline because a filled gear needs a hole in the middle, and
+/// a polygon fill cannot leave one.
+/// </summary>
+internal sealed partial class GearGlyph : Control
+{
+    private const int Teeth = 8;
+    private const float Ring = 4.5f;
+    private const float RingWidth = 2.5f;
+    private const float ToothReach = 7.5f;
+    private const float ToothWidth = 3f;
+
+    private Color _color;
+
+    public GearGlyph(Color color)
+    {
+        _color = color;
+        MouseFilter = MouseFilterEnum.Ignore;
+    }
+
+    public void Tint(Color color)
+    {
+        _color = color;
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        Vector2 middle = (Size / 2f).Round();
+        DrawArc(middle, Ring, 0f, Mathf.Tau, 32, _color, RingWidth, antialiased: true);
+
+        // Each tooth is a rect drawn upright from the ring outwards, turned into place about the middle.
+        for (int i = 0; i < Teeth; i++)
+        {
+            DrawSetTransform(middle, Mathf.Tau * i / Teeth, Vector2.One);
+            DrawRect(new Rect2(-ToothWidth / 2f, -ToothReach, ToothWidth, ToothReach - Ring), _color);
+        }
+
+        DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+    }
+}
+
+/// <summary>
+/// The window's resize grip, on its bottom-right corner: three short diagonal strokes, the usual mark for "drag this
+/// corner". It reports how far it has been dragged from where it was grabbed, in the layer's own units, and leaves
+/// what that means to the window. A double-click asks for the default size back.
+/// </summary>
+internal sealed partial class ResizeGrip : Control
+{
+    private const float Side = 14f;
+    private static readonly Color Idle = new(1f, 1f, 1f, 0.35f);
+
+    private readonly Action _onStart;
+    private readonly Action<Vector2> _onDrag;
+    private readonly Action _onEnd;
+    private readonly Action _onReset;
+    private bool _dragging;
+    private bool _hot;
+    private Vector2 _grabbedAt;
+
+    public ResizeGrip(Action onStart, Action<Vector2> onDrag, Action onEnd, Action onReset)
+    {
+        _onStart = onStart;
+        _onDrag = onDrag;
+        _onEnd = onEnd;
+        _onReset = onReset;
+        Size = new Vector2(Side, Side);
+        CustomMinimumSize = Size;
+        MouseFilter = MouseFilterEnum.Stop;
+        MouseDefaultCursorShape = CursorShape.Fdiagsize;
+        MouseEntered += () => SetHot(true);
+        MouseExited += () => SetHot(_dragging);
+    }
+
+    private void SetHot(bool hot)
+    {
+        _hot = hot;
+        QueueRedraw();
+    }
+
+    public override void _GuiInput(InputEvent @event)
+    {
+        if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left } button)
+        {
+            if (button.Pressed && button.DoubleClick)
+            {
+                _dragging = false;
+                _onReset();
+            }
+            else if (button.Pressed)
+            {
+                _grabbedAt = GetGlobalMousePosition();
+                _dragging = true;
+                _onStart();
+            }
+            else if (_dragging)
+            {
+                _dragging = false;
+                SetHot(GetGlobalRect().HasPoint(GetGlobalMousePosition()));
+                _onEnd();
+            }
+
+            AcceptEvent();
+        }
+        else if (@event is InputEventMouseMotion && _dragging)
+        {
+            _onDrag(GetGlobalMousePosition() - _grabbedAt);
+            AcceptEvent();
+        }
+    }
+
+    public override void _Draw()
+    {
+        // Three strokes parallel to the corner's diagonal, the longest nearest the corner, each ending on the edges.
+        Color color = _hot ? Colors.White : Idle;
+        for (int i = 1; i <= 3; i++)
+        {
+            float reach = Side * i / 3f - 1f;
+            DrawLine(new Vector2(Side - reach, Side - 1f), new Vector2(Side - 1f, Side - reach), color, 1.5f, antialiased: true);
+        }
+    }
+}
+
+/// <summary>
 /// The overlay's title bar: an empty strip that grabs the mouse and drags the whole window while the left button is
 /// held, clamped so it can't be dragged off-screen. Kept separate from the panel so it is the one and only part of the
 /// overlay that intercepts input.
@@ -1861,14 +2627,20 @@ internal sealed partial class DragHandle : Panel
 {
     private Control _target = null!;
     private Action<Vector2>? _onDragEnd;
+    private Func<Vector2> _viewSize = () => Vector2.Zero;
     private bool _dragging;
     private bool _detached;
     private Vector2 _grabOffset;
 
-    public void Init(Control target, Action<Vector2> onDragEnd)
+    /// <summary>
+    /// <paramref name="viewSize"/> is the screen in the units the window is positioned in, which the layer's scale makes
+    /// different from the viewport's own pixels.
+    /// </summary>
+    public void Init(Control target, Action<Vector2> onDragEnd, Func<Vector2> viewSize)
     {
         _target = target;
         _onDragEnd = onDragEnd;
+        _viewSize = viewSize;
         MouseFilter = MouseFilterEnum.Stop;
     }
 
@@ -1905,7 +2677,7 @@ internal sealed partial class DragHandle : Panel
         else if (@event is InputEventMouseMotion && _dragging)
         {
             Vector2 position = GetGlobalMousePosition() - _grabOffset;
-            Vector2 viewport = GetViewportRect().Size;
+            Vector2 viewport = _viewSize();
             position.X = Mathf.Clamp(position.X, 0f, Mathf.Max(0f, viewport.X - _target.Size.X));
             position.Y = Mathf.Clamp(position.Y, 0f, Mathf.Max(0f, viewport.Y - _target.Size.Y));
             _target.Position = position;

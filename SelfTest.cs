@@ -149,12 +149,16 @@ internal static partial class SelfTest
         all &= await OstyAbsorptionScenario(context, dealer, enemy);
         all &= await LegionOfBoneScenario(context, dealer, enemy, applier2, applier3);
         all &= await OstyReviveScenario(context, dealer, enemy, applier2);
+        // The overlay checks below read geometry, so they run on the default size, scale and opacity whatever the
+        // tester's own config says. In memory only: the tester's settings come back on the next launch.
+        RdpsOverlayNode.HarnessInstance?.HarnessUseDefaultLayout();
         all &= await BlockedMeterScenario();
         all &= await EmptyTitleScenario();
         all &= await MinimizeScenario();
         all &= await DrawnGlyphScenario();
         all &= await OverkillScenario(context, dealer, enemy);
         all &= await OverlayWidthScenario(dealer, enemy);
+        all &= await ResizeGripScenario(dealer, enemy);
         all &= await CoordinateScenario(context, dealer, enemy, applier2);
         all &= await FlexPotionScenario(context, dealer, enemy, applier2);
         all &= await MixedStrengthScenario(context, dealer, enemy, applier2);
@@ -2713,8 +2717,10 @@ internal static partial class SelfTest
     }
 
     /// <summary>
-    /// The window holds one width whatever it is showing. The expected width is written out here rather than read back
-    /// from the overlay's own constant, so that changing the constant fails this instead of moving both together.
+    /// The window holds one width whatever it is showing - the default one here, since the harness puts the layout back
+    /// to its defaults first; the grip moving it is ResizeGripScenario's business. The expected width is written out
+    /// here rather than read back from the overlay's own constant, so that changing the constant fails this instead of
+    /// moving both together.
     ///
     /// Note what this can and cannot see: the harness plays solo, so it exercises the breakdown layout only. The
     /// party-table layout the other players get is not reachable from here.
@@ -2743,6 +2749,106 @@ internal static partial class SelfTest
         return Report("Overlay width is fixed",
             Expect("empty width", empty, expected),
             Expect("width with oversized content", stretched, expected));
+    }
+
+    /// <summary>
+    /// The corner grip: sideways sets the width, which no content moves afterwards; up caps the lines, folding the rest
+    /// into "+N more" carrying their combined number; dragging back down past the content hands the height back to it.
+    /// Solo, so it is the breakdown body being capped - the party table folds its rows the same way but is not reachable
+    /// from a one-player harness.
+    /// </summary>
+    private static async Task<bool> ResizeGripScenario(Creature dealer, Creature enemy)
+    {
+        RdpsOverlayNode? overlay = RdpsOverlayNode.HarnessInstance;
+        if (overlay == null)
+        {
+            GD.Print("[RdpsMeter] Scenario 'Resize grip': FAIL (no overlay in the scene tree)");
+            return false;
+        }
+
+        if (overlay.HarnessMinimized)
+        {
+            overlay.HarnessToggleMinimized();
+        }
+
+        // On a damage meter, since the hits below are damage. Stepping saves the meter, so it is stepped back after.
+        MeterMode startMode = overlay.HarnessMode;
+        while (overlay.HarnessMode == MeterMode.Blocked)
+        {
+            overlay.HarnessStepMode(1, solo: true);
+        }
+
+        overlay.HarnessPlace(new Vector2(200f, 150f));
+        await Prep(dealer, enemy);
+        string[] cards = { "Grip One", "Grip Two", "Grip Three", "Grip Four", "Grip Five", "Grip Six" };
+        for (int i = 0; i < cards.Length; i++)
+        {
+            int amount = 60 - 10 * i;
+            CombatLedger.Current.ApplyHit(
+                Swing(enemy, dealer.Player!.NetId, amount, cards[i]),
+                new DamageResult(enemy, DamageProps.card) { UnblockedDamage = amount });
+        }
+
+        await Settle();
+        int openLines = overlay.HarnessBodyLines().Count;
+        bool gripShown = overlay.HarnessGripVisible;
+        bool gearShown = overlay.HarnessGearVisible;
+
+        // 80px wider, and three lines' worth up from six: three lines, the last of them the fold.
+        overlay.HarnessDragGrip(new Vector2(80f, -3f * 24f));
+        await Settle();
+        decimal width = (decimal)overlay.HarnessPanelWidth;
+        decimal tooltipWidth = (decimal)overlay.HarnessTooltipWidth;
+        IReadOnlyList<(string Name, string Value)> capped = overlay.HarnessBodyLines();
+        (string Name, string Value) fold = capped.LastOrDefault();
+
+        // A huge hit while capped and widened: neither the width nor the line count may move.
+        CombatLedger.Current.ApplyHit(
+            Swing(enemy, dealer.Player!.NetId, 999999m, "A card name far longer than the row could ever show"),
+            new DamageResult(enemy, DamageProps.card) { UnblockedDamage = 999999 });
+        await Settle();
+        decimal widthAfterHit = (decimal)overlay.HarnessPanelWidth;
+        int cappedAfterHit = overlay.HarnessBodyLines().Count;
+
+        // Back down past everything there is: the cap goes and the body shows all seven sources again.
+        overlay.HarnessDragGrip(new Vector2(0f, 10f * 24f));
+        await Settle();
+        int? capAfterRelease = overlay.HarnessMaxLines;
+        int releasedLines = overlay.HarnessBodyLines().Count;
+
+        // Collapsed, the grip and gear go with the body.
+        overlay.HarnessToggleMinimized();
+        await Settle();
+        bool gripShut = overlay.HarnessGripVisible;
+        bool gearShut = overlay.HarnessGearVisible;
+        overlay.HarnessToggleMinimized();
+
+        overlay.HarnessUseDefaultLayout();
+        await Settle();
+        decimal resetWidth = (decimal)overlay.HarnessPanelWidth;
+        while (overlay.HarnessMode != startMode)
+        {
+            overlay.HarnessStepMode(1, solo: true);
+        }
+
+        GD.Print($"[RdpsMeter] Self-test: capped body reads {string.Join(" / ", capped.Select(l => $"{l.Name} {l.Value}"))}");
+
+        return Report("Resize grip",
+            Expect("uncapped, every source has a line", openLines, 6m),
+            Expect("the grip is up", gripShown ? 1m : 0m, 1m),
+            Expect("the gear is up", gearShown ? 1m : 0m, 1m),
+            Expect("dragged 80px wider", width, 400m),
+            Expect("the breakdown popup follows", tooltipWidth, 400m),
+            Expect("capped at three lines", capped.Count, 3m),
+            Expect("the last is the fold", fold.Name == Loc.T("more", 4) ? 1m : 0m, 1m),
+            Expect("carrying the four it hides", decimal.TryParse(fold.Value, out decimal folded) ? folded : -1m, 100m),
+            Expect("content does not widen it", widthAfterHit, 400m),
+            Expect("nor lengthen it", cappedAfterHit, 3m),
+            Expect("dragging past the content uncaps it", capAfterRelease.HasValue ? 1m : 0m, 0m),
+            Expect("and every source is back", releasedLines, 7m),
+            Expect("collapsed, no grip", gripShut ? 1m : 0m, 0m),
+            Expect("collapsed, no gear", gearShut ? 1m : 0m, 0m),
+            Expect("reset to the default width", resetWidth, 320m));
     }
 
     /// <summary>Waits for the overlay to redraw and its containers to re-sort, which Godot defers by a frame.</summary>

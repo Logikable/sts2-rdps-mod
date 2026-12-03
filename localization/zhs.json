@@ -21,5 +21,10 @@
   "combat": "战斗",
   "enemies.pair": "{0}与{1}",
   "enemies.more": "{0} +{1}",
-  "source.unknown": "（无）"
+  "source.unknown": "（无）",
+
+  "more": "其余 {0} 项",
+  "settings.opacity": "背景不透明度",
+  "settings.scale": "缩放",
+  "settings.reset_size": "重置窗口大小"
 }

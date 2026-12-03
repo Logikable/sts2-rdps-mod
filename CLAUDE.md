@@ -92,20 +92,39 @@ The same thought applies to a release note. 0.1.28's said "still works on
 v0.107.1 and later" when nothing had checked that; only claim a version the
 compile pass covers.
 
-## Overlay width
+## Overlay size
 
-Both windows are one fixed width (`Width` in `RdpsOverlay.cs`). Text too long
-for its space is cut short — never widen the window to fit content. The one
-exception is deliberate and content-independent: minimized, the panel's
-`CustomMinimumSize` is reassigned to a `MinimizedSide` square. That is a mode
-switch, not content reflow, which is the thing the rule forbids.
+Both windows share one width (`_width` in `RdpsOverlay.cs`, 320 by default),
+and it belongs to **the player, never the content**. The corner grip drags it
+between `MinWidth` and `MaxWidth`. Text too long for its space is cut short;
+never widen the window to fit it. Minimized, the panel's `CustomMinimumSize`
+becomes a `MinimizedSide` square. That is a mode switch, like a drag, and has
+nothing to do with what the rows hold.
 
-The width comes **only** from the panel's `CustomMinimumSize`. Row content
-cannot influence it: each row is a plain `Control` whose children are anchored
-`FullRect`, and a plain `Control`'s minimum size is just its
-`CustomMinimumSize` — anchored children contribute nothing. So a long name or a
-big number can overflow its column, but it can never reflow the window. Any
-width change is therefore something assigning `CustomMinimumSize`, not content.
+Width comes **only** from the panel's `CustomMinimumSize`, which `SetWidth` and
+`ApplyMinimized` alone assign. Row content cannot influence it: each row is a
+plain `Control` whose children are anchored `FullRect`, and a plain `Control`'s
+minimum size is just its `CustomMinimumSize`, so anchored children add nothing.
+They also stretch with whatever width is chosen.
+
+Height grows with the content until the grip is dragged up. From then on it is
+capped in **lines, not pixels**, so a row is never cut in half. `Layout` spends
+the cap across sections in turn, keeps every header, and folds each section's
+tail into a "+N more" line that carries the combined number. Dragging back down
+past the content clears the cap. The hover breakdown ignores the window's cap,
+since in co-op that cap is at most four rows, and caps itself at what fits on
+screen.
+
+**Scale is the layer's `Scale`**, so every position under it is in screen
+pixels divided by the scale. Clamp against `ViewSize`, never
+`GetViewportRect()`. Anchors do **not** scale with the layer: a right-anchored
+window is pushed off screen by any scale above 1, which is why `ApplyScale`
+places the window by position at any other scale. The options popup sits on its
+own unscaled `CanvasLayer`, because otherwise dragging the scale slider would
+resize the slider under the pointer.
+
+The harness sets the default layout in memory (`HarnessUseDefaultLayout`)
+before the geometry scenarios, so they don't depend on the tester's config.
 
 ## Overlay drawing traps
 

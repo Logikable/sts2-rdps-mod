@@ -21,5 +21,10 @@
   "combat": "Combat",
   "enemies.pair": "{0} & {1}",
   "enemies.more": "{0} +{1}",
-  "source.unknown": "(none)"
+  "source.unknown": "(none)",
+
+  "more": "+{0} more",
+  "settings.opacity": "Background opacity",
+  "settings.scale": "Scale",
+  "settings.reset_size": "Reset window size"
 }
