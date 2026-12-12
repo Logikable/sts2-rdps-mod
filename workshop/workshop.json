@@ -2,7 +2,7 @@
   "title": "rDPS Meter",
   "description": null,
   "visibility": null,
-  "changeNote": "0.1.40 - Window options. Drag the bottom-right corner to resize: sideways sets the width, upwards limits how many lines the window shows (the rest fold into a \"+N more\" line), and double-click resets. The new gear button in the header opens background opacity and scale sliders. The meter also remembers whether you last picked Total or Live, and opens on it in every new session and run. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.114.0.",
+  "changeNote": "0.1.41 - Support for game v0.115.0 (beta). On v0.115.0, HP saved by Tungsten Rod, Buffer, Beating Remnant and other effects that reduce HP loss stopped appearing on the Blocked meter, because the game changed how it reports that reduction. Fixed, and each one is counted once per hit. No change on the main branch. v0.114.0 is no longer supported now that v0.115.0 has replaced it. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
   "tags": null,
   "dependencies": null,
   "contentDescriptors": null
