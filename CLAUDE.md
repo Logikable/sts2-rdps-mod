@@ -932,6 +932,17 @@ call (`DryRun.Of(__args)`). The harness's block scenarios catch it, and 18 of
 them fail without the check. When a diff shows a method gaining a `dryRun` or
 `preview` flag, grep the patches for it.
 
+0.115.0 did both at once to `HpLossReliefPatches`, and the verifier saw neither,
+because that patch is a **scan**, not a declared `[HarmonyPatch]`. Every
+`ModifyHpLost*` gained a trailing `DamagePreviewTiming`, so an exact signature
+match watched zero methods (the log line `Watching 0 HP-loss reductions` is the
+tell). And `CreatureCmd.Damage` now calls `GetDamageResults` twice per hit
+(before and after `BeforeDamageReceived`), while Poison's preview calls it with
+the poisoned player as target and no dealer. Reliefs are therefore collected
+during `GetDamageResults` and booked on entry to `ApplyDamageResults`. Measured:
+old code books nothing, the signature fix alone books every relief twice. Any
+other patch that books from inside `GetDamageResults` needs the same treatment.
+
 The verifier resolves the game assembly's own dependencies out of `lib/` by
 name, so when the game picks up a new one (0.110.0 added Sentry) the fix is to
 drop that dll in beside `sts2.dll` — it is gitignored like the rest. Without it

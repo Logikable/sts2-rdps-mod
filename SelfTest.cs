@@ -1156,11 +1156,25 @@ internal static partial class SelfTest
             await HarnessDamage(ctx, new[] { dealer }, 3m, DamageProps.nonCardUnpowered, dealer, null, null);
             decimal afterSelf = l.BlockedWith(you, name);
 
+            // A preview runs the same HP-loss hooks with no hit behind it. 0.115.0's Poison preview is the dangerous
+            // shape: the poisoned player as target and no dealer, which passes every filter the relief postfix has.
+            decimal afterPreview = afterSelf;
+#if STS2_0_114
+            CreatureCmd.GetDamageResultsPreview(dealer.Player!.RunState, dealer.CombatState, dealer, 5m,
+                ValueProp.Unblockable | ValueProp.Unpowered, null, null
+#if STS2_0_115
+                , DamagePreviewTiming.Poison
+#endif
+            );
+            afterPreview = l.BlockedWith(you, name);
+#endif
+
             return Report("Tungsten Rod (Blocked meter)",
                 Expect("the rod took 1 off the hit", hp0 - hp1, 4),
                 Expect("and that 1 is booked", afterHit, 1m),
                 Expect("a fully blocked hit saves nothing more", afterBlocked, 1m),
                 Expect("self-harm is not counted", afterSelf, 1m),
+                Expect("a damage preview books nothing", afterPreview, 1m),
                 Expect("none of it is damage dealt", l.DealtWith(you, name), 0m));
         }
         finally

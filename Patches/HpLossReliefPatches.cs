@@ -3,6 +3,8 @@ using System.Reflection;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.ValueProps;
@@ -39,6 +41,19 @@ namespace RdpsMeter.Patches;
 ///
 /// Applied with the late scan in <see cref="ModdedSourcePatches"/>, because a mod's types are not loaded yet when the
 /// meter's initializer runs.
+///
+/// The hook's signature is matched with or without a trailing <c>DamagePreviewTiming</c>, which 0.115.0 added to every
+/// <c>ModifyHpLost…</c> method. An exact match on the old five parameters is how that build would have watched nothing
+/// at all, with every check green - the scan is not a declared patch, so the binding verifier never sees it.
+///
+/// From 0.114.0 the HP-loss hooks run inside <c>CreatureCmd.GetDamageResults</c>, which is not only the real hit:
+/// card damage previews call it, 0.115.0's Poison preview calls it with the poisoned creature as target and no dealer
+/// (which a player's own Buffer passes every test above on), and 0.115.0's <c>Damage</c> calls it <em>twice</em> per
+/// hit, once before <c>BeforeDamageReceived</c> and once after. So on those builds a relief is only collected while
+/// <c>GetDamageResults</c> runs (<see cref="HpLossCollectPatch"/>), each call starting the collection afresh, and
+/// booked when <c>ApplyDamageResults</c> starts (<see cref="HpLossCommitPatch"/>). The real hit's second computation
+/// and its application are consecutive synchronous calls, so what is pending at that moment is exactly that hit's.
+/// Older builds call the hook once, inline, per real hit, and book immediately as before.
 /// </summary>
 internal static class HpLossReliefPatches
 {
@@ -49,7 +64,41 @@ internal static class HpLossReliefPatches
         typeof(Creature), typeof(decimal), typeof(ValueProp), typeof(Creature), typeof(CardModel),
     };
 
+    private const string TimingTypeName = "MegaCrit.Sts2.Core.Entities.Creatures.DamagePreviewTiming";
+
     private static bool _applied;
+
+    /// <summary>Whether a <c>GetDamageResults</c> is running, so reliefs wait for the hit to be applied.</summary>
+    internal static bool Collecting;
+
+    private static readonly List<(Player Wearer, IReadOnlyList<BlockStrand> Strands)> Pending = new();
+
+    internal static void BeginCollecting()
+    {
+        Pending.Clear();
+        Collecting = true;
+    }
+
+    internal static void EndCollecting()
+    {
+        Collecting = false;
+    }
+
+    /// <summary>Books what the hit about to be applied relieved. Called on entry to <c>ApplyDamageResults</c>.</summary>
+    internal static void Commit()
+    {
+        if (Pending.Count == 0)
+        {
+            return;
+        }
+
+        var due = Pending.ToList();
+        Pending.Clear();
+        foreach ((Player wearer, IReadOnlyList<BlockStrand> strands) in due)
+        {
+            Book(wearer, strands);
+        }
+    }
 
     public static void Apply(Harmony harmony)
     {
@@ -132,7 +181,7 @@ internal static class HpLossReliefPatches
                     if (method.Name.StartsWith(HookPrefix, StringComparison.Ordinal)
                         && method.ReturnType == typeof(decimal)
                         && !method.IsAbstract
-                        && method.GetParameters().Select(p => p.ParameterType).SequenceEqual(HookSignature)
+                        && MatchesHook(method.GetParameters())
                         && method.GetMethodBody() != null)
                     {
                         yield return method;
@@ -140,6 +189,19 @@ internal static class HpLossReliefPatches
                 }
             }
         }
+    }
+
+    private static bool MatchesHook(ParameterInfo[] parameters)
+    {
+        Type[] types = parameters.Select(p => p.ParameterType).ToArray();
+        if (types.Length == HookSignature.Length)
+        {
+            return types.SequenceEqual(HookSignature);
+        }
+
+        return types.Length == HookSignature.Length + 1
+               && types.Take(HookSignature.Length).SequenceEqual(HookSignature)
+               && types[^1].FullName == TimingTypeName;
     }
 
     // Parameters bound by position (__0, __1, __3) rather than name: a mod's implementation may name them differently.
@@ -172,19 +234,31 @@ internal static class HpLossReliefPatches
                 return;
             }
 
-            CombatLedger.Name(wearer.NetId, PlayerIdentity.Name(wearer));
-            foreach (BlockStrand strand in strands)
+            if (Collecting)
             {
-                CombatLedger.Name(strand.OwnerNetId, PlayerIdentity.Name(strand.OwnerNetId));
+                Pending.Add((wearer, strands));
             }
-
-            CombatLedger.RecordBlock(wearer.NetId, strands);
+            else
+            {
+                Book(wearer, strands);
+            }
         }
         catch (Exception ex)
         {
             // A postfix that throws replaces the model's answer with an exception mid-hit; a meter row is never worth it.
             GD.PrintErr($"[RdpsMeter] HP-loss relief on {__instance.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private static void Book(Player wearer, IReadOnlyList<BlockStrand> strands)
+    {
+        CombatLedger.Name(wearer.NetId, PlayerIdentity.Name(wearer));
+        foreach (BlockStrand strand in strands)
+        {
+            CombatLedger.Name(strand.OwnerNetId, PlayerIdentity.Name(strand.OwnerNetId));
+        }
+
+        CombatLedger.RecordBlock(wearer.NetId, strands);
     }
 
     private static string RelicName(RelicModel relic)
@@ -207,5 +281,71 @@ internal static class HpLossReliefPatches
         }
 
         return shares.Select(s => new BlockStrand(s.NetId, s.Effect, relieved * s.Fraction)).ToList();
+    }
+}
+
+/// <summary>
+/// Collects HP-loss reliefs while <c>CreatureCmd.GetDamageResults</c> works a hit out instead of booking them, since
+/// that method also runs for previews and, from 0.115.0, twice per real hit. See <see cref="HpLossReliefPatches"/>.
+/// Prepare-gated: the method does not exist before 0.114.0, where the hook runs once inline per real hit.
+/// </summary>
+[HarmonyPatch]
+internal static class HpLossCollectPatch
+{
+    private const string MethodName = "GetDamageResults";
+
+    private static bool Prepare()
+    {
+        return AccessTools.DeclaredMethod(typeof(CreatureCmd), MethodName) != null;
+    }
+
+    private static MethodBase TargetMethod()
+    {
+        return AccessTools.DeclaredMethod(typeof(CreatureCmd), MethodName);
+    }
+
+    private static void Prefix()
+    {
+        HpLossReliefPatches.BeginCollecting();
+    }
+
+    // A finalizer rather than a postfix, so a throw inside the game's computation cannot leave collection switched on
+    // and swallow every relief after it.
+    private static void Finalizer()
+    {
+        HpLossReliefPatches.EndCollecting();
+    }
+}
+
+/// <summary>
+/// Books the reliefs collected for the hit <c>CreatureCmd.ApplyDamageResults</c> is about to apply. A prefix runs
+/// synchronously at the call, before the async body yields, so nothing can compute another hit in between.
+/// Prepare-gated like <see cref="HpLossCollectPatch"/>.
+/// </summary>
+[HarmonyPatch]
+internal static class HpLossCommitPatch
+{
+    private const string MethodName = "ApplyDamageResults";
+
+    private static bool Prepare()
+    {
+        return AccessTools.DeclaredMethod(typeof(CreatureCmd), MethodName) != null;
+    }
+
+    private static MethodBase TargetMethod()
+    {
+        return AccessTools.DeclaredMethod(typeof(CreatureCmd), MethodName);
+    }
+
+    private static void Prefix()
+    {
+        try
+        {
+            HpLossReliefPatches.Commit();
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[RdpsMeter] HP-loss relief commit: {ex.Message}");
+        }
     }
 }
