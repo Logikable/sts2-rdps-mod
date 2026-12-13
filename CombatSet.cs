@@ -83,6 +83,13 @@ internal sealed class CombatSet
         return Combats.TryGetValue(key, out CombatLedger? combat) ? combat.Snapshot() : Array.Empty<RdpsRow>();
     }
 
+    /// <summary>
+    /// How many players this run is known to have had, or zero when nothing recorded who played - a file saved before
+    /// the roster existed. What decides whether the run is drawn as a solo breakdown or as a party table, because that
+    /// belongs to the run being shown and not to whatever session happens to be showing it.
+    /// </summary>
+    public int PartySize => Party.Count;
+
     /// <summary>The character this player was running, as a ModelId string, or null for one the set never saw.</summary>
     public string? CharacterOf(ulong netId)
     {

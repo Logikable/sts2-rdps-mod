@@ -59,6 +59,15 @@ internal static class ArchivedRun
         }
     }
 
+    /// <summary>How many players an archived run had, or zero when that is not known (see <see cref="CombatSet.PartySize"/>).</summary>
+    public static int PartySize(string runId)
+    {
+        lock (Lock)
+        {
+            return Ensure(runId) ? _set!.PartySize : 0;
+        }
+    }
+
     /// <summary>
     /// Fills in roster entries the saved file does not have, from whoever else knows - in practice the run history page,
     /// which records each player's character itself.

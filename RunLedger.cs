@@ -93,6 +93,18 @@ internal static class RunLedger
         }
     }
 
+    /// <summary>How many players the loaded run is known to have had; zero when it never recorded a roster.</summary>
+    public static int PartySize
+    {
+        get
+        {
+            lock (Lock)
+            {
+                return _set.PartySize;
+            }
+        }
+    }
+
     /// <summary>
     /// A saved run is resuming: reload its breakdown from disk if the saved file belongs to this run, otherwise start
     /// fresh. The active tally is left detached until the resumed combat's <see cref="BeginCombat"/> re-points it.

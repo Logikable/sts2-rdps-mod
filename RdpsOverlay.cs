@@ -633,11 +633,16 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         }
 
         // Show every player with a tally, plus any live player yet to deal damage, so the party appears at zero from
-        // the start of a fight.
+        // the start of a fight. Not while the run history page is driving the meter: that fight is over, and the party
+        // in the room now is not the one that fought it - a past co-op fight looked at mid-combat would otherwise grow
+        // an extra row at zero for whoever is playing today.
         var netIds = new HashSet<ulong>(_snapshot.Keys);
-        foreach (Player player in livePlayers)
+        if (RunHistoryView.Fight == null)
         {
-            netIds.Add(player.NetId);
+            foreach (Player player in livePlayers)
+            {
+                netIds.Add(player.NetId);
+            }
         }
 
         List<ulong> ordered = netIds
@@ -663,7 +668,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         // way. The panel becomes the breakdown itself, and the row that would have carried the number is gone - which
         // is why the header carries it. In a party it carries the same number for the whole party, so collapsing the
         // window to that header still leaves something being reported.
-        _solo = RunContext.IsSingleplayer && ordered.Count <= 1;
+        _solo = ordered.Count <= 1 && ShownRunIsSolo();
         _title.Text = HeaderTitle(team);
 
         // Collapsed, the header is the whole window: no rows to lay out and nothing to hover.
@@ -1097,6 +1102,18 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     {
         return SelectedView();
     }
+
+    /// <summary>
+    /// Runs one whole overlay frame now - view, layout, rows, breakdown - rather than waiting for _Process, so the
+    /// self-test can check what a frame drew and time what it cost.
+    /// </summary>
+    internal void HarnessFrame()
+    {
+        ProcessFrame();
+    }
+
+    /// <summary>Whether the last frame drew the solo breakdown rather than a party table.</summary>
+    internal bool HarnessSolo => _solo;
 
     /// <summary>
     /// The colour and icon a player's row would be drawn with, resolved through the same fallback chain a real row uses.
@@ -1978,6 +1995,25 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         return look.HasValue
             ? new PlayerVisual(look.Value.Color, look.Value.Icon, name)
             : new PlayerVisual(UnknownPlayerColor, null, name);
+    }
+
+    // Whether the run on screen was played alone, which is what makes the window the breakdown rather than a table.
+    //
+    // Asked of the shown run's own roster, not of the session. RunContext.IsSingleplayer is set only when a run is set
+    // up, so a freshly launched game - which restores the last run at the main menu - reads it as false, and a solo run
+    // came back after a restart as a one-row table with its breakdown gone. It is equally wrong on the run history
+    // page, which shows other runs than the one being played. A run that never recorded a roster (saved before there
+    // was one) falls back to the session flag while that run is the one being played, and to solo otherwise - the caller
+    // has already required that there be at most one row.
+    private static bool ShownRunIsSolo()
+    {
+        int party = ArchivedRunId() is string archived ? ArchivedRun.PartySize(archived) : RunLedger.PartySize;
+        if (party > 0)
+        {
+            return party == 1;
+        }
+
+        return RunContext.State == null || RunContext.IsSingleplayer;
     }
 
     // The run the meter is showing when that is not the run in memory, i.e. the history page sitting on an older run;
