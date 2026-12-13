@@ -2,7 +2,7 @@
   "title": "rDPS Meter",
   "description": null,
   "visibility": null,
-  "changeNote": "0.1.43 - The meter follows the run history page. Moving to another run on the Run History screen now shows that run's total until you hover one of its fights, instead of staying on the run you last played; leaving the screen goes back to the run you last played. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
+  "changeNote": "0.1.44 - The fight picker follows the run history page too. While the Run History screen is open, the drop-down lists the run you are looking at - its total and its fights - and picking one shows that run's numbers instead of jumping back to your current game. Leaving the screen switches the meter back to your current game. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
   "tags": null,
   "dependencies": null,
   "contentDescriptors": null
