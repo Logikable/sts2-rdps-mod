@@ -45,6 +45,15 @@ internal static class ArchivedRun
         }
     }
 
+    /// <summary>An archived run's combats in entry order, or none when the run is not on disk.</summary>
+    public static IReadOnlyList<CombatInfo> Fights(string runId)
+    {
+        lock (Lock)
+        {
+            return Ensure(runId) ? _set!.Fights() : Array.Empty<CombatInfo>();
+        }
+    }
+
     /// <summary>One archived combat's rows, or empty when the run or the fight is not on disk.</summary>
     public static IReadOnlyList<RdpsRow> SnapshotOf(string runId, string key)
     {

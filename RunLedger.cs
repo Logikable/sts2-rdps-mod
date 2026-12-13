@@ -285,16 +285,7 @@ internal static class RunLedger
     {
         lock (Lock)
         {
-            var list = new List<CombatInfo>(_set.Order.Count);
-            foreach (string key in _set.Order)
-            {
-                if (_set.Combats.TryGetValue(key, out CombatLedger? combat))
-                {
-                    list.Add(new CombatInfo(key, combat.Label));
-                }
-            }
-
-            return list;
+            return _set.Fights();
         }
     }
 

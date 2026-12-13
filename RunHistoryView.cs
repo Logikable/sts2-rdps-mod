@@ -35,6 +35,23 @@ internal static class RunHistoryView
     /// </summary>
     public static HistoryFight? Fight { get; private set; }
 
+    /// <summary>
+    /// The run the page is on, or null when the page is closed. While it is set, the meter's picker lists this run's
+    /// fights rather than the loaded run's, and picking one stays on this run.
+    /// </summary>
+    public static string? RunId => Fight?.RunId;
+
+    /// <summary>The fights of the run the page is on, read from memory or disk as that run requires.</summary>
+    public static IReadOnlyList<CombatInfo> Fights()
+    {
+        return RunId switch
+        {
+            null => Array.Empty<CombatInfo>(),
+            string runId when runId == RunLedger.LoadedRunId => RunLedger.Fights(),
+            string runId => ArchivedRun.Fights(runId),
+        };
+    }
+
     /// <summary>The page moved onto a fight. Replaces whatever was showing before.</summary>
     public static void Show(HistoryFight fight)
     {
@@ -42,8 +59,9 @@ internal static class RunHistoryView
     }
 
     /// <summary>
-    /// Hand the meter back to its own view, which is the run last played: the page closed. Not called when the
-    /// player merely moves off a map point - walking the mouse over to read the numbers would otherwise take them
+    /// Hand the meter back to its own view, which is the run last played: the page closed. Nothing else releases it -
+    /// not the picker, which while the page is up picks within the run on the page, and not the player merely moving
+    /// off a map point - walking the mouse over to read the numbers would otherwise take them
     /// away again.
     /// </summary>
     public static void Release()

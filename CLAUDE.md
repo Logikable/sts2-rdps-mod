@@ -177,7 +177,9 @@ Paging onto a run (`NRunHistory.DisplayRun`, which also fires for the run the
 page opens on) shows that run's **total** until a map point is focused — the
 meter follows the run on screen, not only the fight under the cursor. Closing
 the page (`OnSubmenuHidden`) releases it back to the meter's own view, which is
-the run last played.
+the run last played. **Nothing else releases it** — while the page is up the
+picker lists the *page's* run (Total and its fights, no Live) and picking
+stays on that run, without touching the player's saved Total/Live preference.
 
 **A lost fight never reaches `EndCombatInternal`.** The killing blow parks a
 pending loss and `ProcessPendingLoss` ends the combat by itself, so the fight a

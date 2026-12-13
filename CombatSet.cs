@@ -77,6 +77,21 @@ internal sealed class CombatSet
         return null;
     }
 
+    /// <summary>The set's combats in entry order, for building the fight picker.</summary>
+    public IReadOnlyList<CombatInfo> Fights()
+    {
+        var list = new List<CombatInfo>(Order.Count);
+        foreach (string key in Order)
+        {
+            if (Combats.TryGetValue(key, out CombatLedger? combat))
+            {
+                list.Add(new CombatInfo(key, combat.Label));
+            }
+        }
+
+        return list;
+    }
+
     /// <summary>One combat's rows, or empty when the set has no such fight.</summary>
     public IReadOnlyList<RdpsRow> SnapshotOf(string key)
     {

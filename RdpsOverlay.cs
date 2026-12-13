@@ -278,6 +278,10 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     // non-negative: PopupMenu.AddItem reassigns any negative id to the item's own index, which would collide the fixed
     // views with the first fights (Total onto fight 0, Live onto fight 1) and send every pick to the wrong view.
     private const int IdTotal = int.MaxValue;
+
+    // The fights the picker was last opened on, so a pick names the fight it showed rather than re-reading a list that
+    // may belong to a different run by then.
+    private IReadOnlyList<CombatInfo> _menuFights = Array.Empty<CombatInfo>();
     private const int IdCurrent = int.MaxValue - 1;
 
     public override void _Ready()
@@ -898,6 +902,20 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     /// </summary>
     internal string HarnessPickerCaption => _menu.Text;
 
+    /// <summary>Opens the picker's list as a click would and returns what it shows, top to bottom.</summary>
+    internal IReadOnlyList<string> HarnessMenuItems()
+    {
+        RebuildMenu();
+        PopupMenu popup = _menu.GetPopup();
+        return Enumerable.Range(0, popup.ItemCount).Select(i => popup.GetItemText(i)).ToList();
+    }
+
+    /// <summary>Picks the picker's nth item (as <see cref="HarnessMenuItems"/> listed it), as a click would.</summary>
+    internal void HarnessPickMenuItem(int index)
+    {
+        OnViewPicked(_menu.GetPopup().GetItemId(index));
+    }
+
     /// <summary>The caption of whichever of Total/Live the player last picked, which is what the meter opens on.</summary>
     internal string HarnessPreferredCaption => Loc.T(_preferredView == ViewKind.Current ? "view.live" : "view.total");
 
@@ -1143,18 +1161,25 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 #endif
 
     // Rebuilt each time the menu opens so it lists whatever fights the run has reached: Total, Live, then each fight by
-    // name, in the order they were fought.
+    // name, in the order they were fought. While the run history page is up the run is the one on the page, and Live is
+    // left out - a finished run has no fight in progress, and the one being played is not what the page is showing.
+    // The list is kept so a pick resolves against the same fights the menu showed.
     private void RebuildMenu()
     {
         PopupMenu popup = _menu.GetPopup();
         popup.Clear();
         popup.AddItem(Loc.T("view.total"), IdTotal);
-        popup.AddItem(Loc.T("view.live"), IdCurrent);
 
-        IReadOnlyList<CombatInfo> fights = RunLedger.Fights();
-        for (int i = 0; i < fights.Count; i++)
+        bool history = RunHistoryView.RunId != null;
+        if (!history)
         {
-            popup.AddItem(FightName(fights[i]), i);
+            popup.AddItem(Loc.T("view.live"), IdCurrent);
+        }
+
+        _menuFights = history ? RunHistoryView.Fights() : RunLedger.Fights();
+        for (int i = 0; i < _menuFights.Count; i++)
+        {
+            popup.AddItem(FightName(_menuFights[i]), i);
         }
     }
 
@@ -1572,9 +1597,23 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 
     private void OnViewPicked(long id)
     {
-        // Picking by hand outranks the run history page: whatever it had pinned steps aside until the next map point
-        // is focused, so the picker never looks stuck.
-        RunHistoryView.Release();
+        // While the run history page is up the picker picks within the run on the page: its total or one of its fights.
+        // It never hands the meter back to the run being played - only closing the page does that - and it leaves the
+        // player's own Total/Live preference alone.
+        if (RunHistoryView.RunId is string historyRun)
+        {
+            if (id == IdTotal)
+            {
+                RunHistoryView.Show(new HistoryFight(string.Empty, historyRun, null, WholeRun: true));
+            }
+            else if (id >= 0 && id < _menuFights.Count)
+            {
+                CombatInfo picked = _menuFights[(int)id];
+                RunHistoryView.Show(new HistoryFight(FightName(picked), historyRun, picked.Key));
+            }
+
+            return;
+        }
 
         if (id == IdTotal || id == IdCurrent)
         {
@@ -1582,14 +1621,10 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
             _viewKey = null;
             OverlayLayout.SaveLiveView(id == IdCurrent);
         }
-        else
+        else if (id >= 0 && id < _menuFights.Count)
         {
-            IReadOnlyList<CombatInfo> fights = RunLedger.Fights();
-            if (id >= 0 && id < fights.Count)
-            {
-                _viewKind = ViewKind.Combat;
-                _viewKey = fights[(int)id].Key;
-            }
+            _viewKind = ViewKind.Combat;
+            _viewKey = _menuFights[(int)id].Key;
         }
     }
 

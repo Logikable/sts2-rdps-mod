@@ -166,6 +166,40 @@ internal static partial class SelfTest
                 failures.Add($"{run.Id}: paged onto, captioned '{overlay.HarnessPickerCaption}', expected the total");
             }
 
+            // The picker lists this run - its total and its fights, no Live - and picking stays on it.
+            IReadOnlyList<CombatInfo> runFights = run.Id == RunLedger.LoadedRunId
+                ? RunLedger.Fights()
+                : ArchivedRun.Fights(run.Id);
+            IReadOnlyList<string> items = overlay.HarnessMenuItems();
+            var wanted = new List<string> { Loc.T("view.total") };
+            wanted.AddRange(runFights.Select(f => string.IsNullOrEmpty(f.Label) ? Loc.T("combat") : f.Label));
+            if (!items.SequenceEqual(wanted))
+            {
+                failures.Add($"{run.Id}: picker lists {items.Count} items ({string.Join(", ", items.Take(3))}...), "
+                    + $"expected the run's {runFights.Count} fights after Total");
+            }
+            else if (runFights.Count > 0)
+            {
+                int middle = runFights.Count / 2;
+                overlay.HarnessPickMenuItem(1 + middle);
+                overlay.HarnessFrame();
+                IReadOnlyList<RdpsRow> want = run.Id == RunLedger.LoadedRunId
+                    ? RunLedger.SnapshotOf(runFights[middle].Key)
+                    : ArchivedRun.SnapshotOf(run.Id, runFights[middle].Key);
+                if (RunHistoryView.RunId != run.Id || Fingerprint(overlay.HarnessSelectedView()) != Fingerprint(want))
+                {
+                    failures.Add($"{run.Id}: picking {runFights[middle].Key} from the picker left run "
+                        + $"{RunHistoryView.RunId} showing {overlay.HarnessSelectedView().Sum(r => r.ADps)}");
+                }
+
+                overlay.HarnessPickMenuItem(0);
+                overlay.HarnessFrame();
+                if (RunHistoryView.RunId != run.Id || overlay.HarnessSelectedView().Sum(r => r.ADps) != runExpected)
+                {
+                    failures.Add($"{run.Id}: picking Total from the picker did not show the run's total");
+                }
+            }
+
             bool first = true;
             foreach (MapPointHistoryEntry point in run.Page.MapPointHistory.SelectMany(act => act))
             {
@@ -223,6 +257,12 @@ internal static partial class SelfTest
         RunHistoryView.Release();
         overlay.HarnessFrame();
         decimal afterClose = overlay.HarnessSelectedView().Sum(r => r.ADps);
+        IReadOnlyList<string> closedItems = overlay.HarnessMenuItems();
+        if (closedItems.Count != 2 + RunLedger.Fights().Count || !closedItems.Contains(Loc.T("view.live")))
+        {
+            failures.Add($"closing the page left the picker listing {closedItems.Count} items, expected the run being played's");
+        }
+
         decimal loadedTotal = RunLedger.TotalSnapshot().Sum(r => r.ADps);
         if (overlay.HarnessPickerCaption != overlay.HarnessPreferredCaption
             || (overlay.HarnessPreferredCaption == Loc.T("view.total") && afterClose != loadedTotal))
