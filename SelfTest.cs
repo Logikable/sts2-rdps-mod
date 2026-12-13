@@ -108,6 +108,8 @@ internal static partial class SelfTest
         all &= SnapshotCacheScenario();
         all &= RosterVisualsScenario(dealer);
         all &= ArchivedRunScenario(dealer);
+        all &= RestartScenario(dealer, enemy);
+        all &= RunHistoryBrowseScenario(dealer, enemy);
         all &= await MeterModeScenario();
         all &= await VulnerableScenario(context, dealer, enemy, applier2, applier3);
         all &= await DebilitateScenario(context, dealer, enemy, applier2, applier3);

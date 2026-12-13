@@ -173,6 +173,26 @@ fight of act N on the page is the nth combat the ledger recorded for act N.
 Count *combat rooms*, not map points (one point can hold several rooms), and
 count per act so a missing early fight doesn't shift later acts.
 
+**A lost fight never reaches `EndCombatInternal`.** The killing blow parks a
+pending loss and `ProcessPendingLoss` ends the combat by itself, so the fight a
+run died in was tallied in memory and never saved; after a restart, and on the
+history page, it read zero. `CombatLossPatch` saves it there too.
+
+**Solo or party is a property of the run shown, not the session.**
+`RunContext.IsSingleplayer` is only set when a run is set up, so a fresh launch
+reads it as false, and the history page shows runs other than the one being
+played. The overlay asks the shown run's roster (`PartySize`) and only falls
+back to the session flag for a run that never saved one. Without that a solo run
+came back after a restart as a one-row table, its breakdown gone. For the same
+reason the live party is not added as zero rows while the history page drives
+the meter.
+
+`RestartScenario` and `RunHistoryBrowseScenario` (`SelfTestHistory.cs`) cover
+this at full size: several three-act runs saved through the real path, a launch
+simulated, every map point walked through a real overlay frame and compared
+row for row, with a per-map-point time budget. The older history scenarios each
+checked one fight of one player by its total, and passed through all of it.
+
 A run other than the loaded one is read back off disk by `ArchivedRun`, keyed by
 `RunHistory.Seed`. This used to refuse — only the run in memory resolved — which
 showed a meter of zeroes over every finished run while its breakdown sat unread
