@@ -149,8 +149,23 @@ internal static partial class SelfTest
 
         foreach (BrowsedRun run in visits)
         {
-            // The page's own reset as the arrows land on a run.
-            RunHistoryView.Release();
+            // The arrows land on a run: before any map point is focused, the meter shows that run's whole total.
+            RunHistoryView.Show(RunHistoryLink.WholeRun(run.Page));
+            overlay.HarnessFrame();
+            decimal runTotal = overlay.HarnessSelectedView().Sum(r => r.ADps);
+            // Summed fight by fight from the same source the map points read, so the fold is checked against them.
+            decimal runExpected = run.Expected.Values.Sum(e =>
+                (run.Id == RunLedger.LoadedRunId ? RunLedger.SnapshotOf(e.Key) : ArchivedRun.SnapshotOf(run.Id, e.Key))
+                    .Sum(r => r.ADps));
+            if (runTotal != runExpected)
+            {
+                failures.Add($"{run.Id}: paged onto, shows {runTotal} dealt for the run, expected {runExpected}");
+            }
+            else if (overlay.HarnessPickerCaption != Loc.T("view.total"))
+            {
+                failures.Add($"{run.Id}: paged onto, captioned '{overlay.HarnessPickerCaption}', expected the total");
+            }
+
             bool first = true;
             foreach (MapPointHistoryEntry point in run.Page.MapPointHistory.SelectMany(act => act))
             {
@@ -200,6 +215,20 @@ internal static partial class SelfTest
                     failures.Add($"{run.Id} {expected.Key}: {overlay.HarnessBodyLines().Count} rows for a party of {run.Party.Length}");
                 }
             }
+        }
+
+        // Closing the page hands the meter back to the run last played - the one still loaded.
+        RunHistoryView.Show(RunHistoryLink.WholeRun(runs[0].Page));
+        overlay.HarnessFrame();
+        RunHistoryView.Release();
+        overlay.HarnessFrame();
+        decimal afterClose = overlay.HarnessSelectedView().Sum(r => r.ADps);
+        decimal loadedTotal = RunLedger.TotalSnapshot().Sum(r => r.ADps);
+        if (overlay.HarnessPickerCaption != overlay.HarnessPreferredCaption
+            || (overlay.HarnessPreferredCaption == Loc.T("view.total") && afterClose != loadedTotal))
+        {
+            failures.Add($"closing the page left '{overlay.HarnessPickerCaption}' showing {afterClose}, "
+                + $"expected the last run played ({loadedTotal})");
         }
 
         foreach (string failure in failures.Take(12))

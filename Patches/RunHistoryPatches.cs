@@ -34,17 +34,23 @@ internal static class RunHistoryPatches
 }
 
 /// <summary>
-/// Hands the meter back to its own view when the run history page stops driving it: on close, and when the arrows page
-/// to a different run, whose map points have not been looked at yet.
+/// Paging onto a run - including the one the page opens on - shows that run's total, since none of its map points has
+/// been looked at yet; closing the page hands the meter back to its own view, the run last played.
 /// </summary>
 [HarmonyPatch(typeof(NRunHistory))]
 internal static class RunHistoryScreenPatches
 {
     [HarmonyPatch("DisplayRun")]
     [HarmonyPostfix]
-    private static void DisplayRunPostfix()
+    private static void DisplayRunPostfix(RunHistory history)
     {
-        RunHistoryView.Release();
+        if (history == null)
+        {
+            RunHistoryView.Release();
+            return;
+        }
+
+        RunHistoryView.Show(RunHistoryLink.WholeRun(history));
     }
 
     [HarmonyPatch("OnSubmenuHidden")]

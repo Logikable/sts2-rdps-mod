@@ -28,6 +28,10 @@ internal static class ArchivedRun
     private static string? _runId;
     private static CombatSet? _set;
 
+    // The cached run's whole-run fold. An archived run's tallies never change once read, so it lives exactly as long as
+    // _set does; the overlay asks for it every frame while the history page sits on a run.
+    private static IReadOnlyList<RdpsRow>? _total;
+
     /// <summary>
     /// The nth combat recorded in one act of an archived run, or null when that run or fight is not on disk. Mirrors
     /// <see cref="RunLedger.FightInAct"/>, and for the same reason - the history page has no key in common with the
@@ -47,6 +51,31 @@ internal static class ArchivedRun
         lock (Lock)
         {
             return Ensure(runId) ? _set!.SnapshotOf(key) : Array.Empty<RdpsRow>();
+        }
+    }
+
+    /// <summary>An archived run's whole-run rows, or empty when the run is not on disk.</summary>
+    public static IReadOnlyList<RdpsRow> TotalSnapshot(string runId)
+    {
+        lock (Lock)
+        {
+            if (!Ensure(runId))
+            {
+                return Array.Empty<RdpsRow>();
+            }
+
+            if (_total == null)
+            {
+                var aggregate = new CombatLedger();
+                foreach (CombatLedger combat in _set!.Combats.Values)
+                {
+                    combat.AccumulateInto(aggregate);
+                }
+
+                _total = aggregate.Snapshot();
+            }
+
+            return _total;
         }
     }
 
@@ -105,6 +134,7 @@ internal static class ArchivedRun
         {
             _runId = null;
             _set = null;
+            _total = null;
         }
     }
 
@@ -123,6 +153,7 @@ internal static class ArchivedRun
 
         _runId = runId;
         _set = null;
+        _total = null;
 
         try
         {

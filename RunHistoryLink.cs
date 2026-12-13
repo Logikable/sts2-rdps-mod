@@ -57,6 +57,36 @@ internal static class RunHistoryLink
         }
     }
 
+    /// <summary>
+    /// The whole of the run the page has just paged onto, so the meter follows the run being looked at and not only the
+    /// fight under the cursor - without it, paging to another run handed the meter back to the run last played, and the
+    /// window read as a caption on a run that was no longer on screen.
+    /// </summary>
+    public static HistoryFight WholeRun(RunHistory history)
+    {
+        string runId = history.Seed;
+        try
+        {
+            AdoptRosterIfArchived(history);
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[RdpsMeter] Could not read a run history page's roster: {ex}");
+        }
+
+        return new HistoryFight(string.Empty, runId, null, WholeRun: true);
+    }
+
+    // The page knows who played, and every run saved before the meter recorded a roster does not. Without this those
+    // runs would come back with correct numbers in grey rows, which is half of the same bug.
+    private static void AdoptRosterIfArchived(RunHistory history)
+    {
+        if (history.Seed != RunLedger.LoadedRunId)
+        {
+            ArchivedRun.AdoptRoster(history.Seed, history.Players.Select(p => (p.Id, p.Character.ToString())).ToList());
+        }
+    }
+
     private static bool IsCombat(RoomType type)
     {
         return type is RoomType.Monster or RoomType.Elite or RoomType.Boss;
@@ -69,12 +99,7 @@ internal static class RunHistoryLink
         // every one of those drew an empty meter even though its breakdown was sitting in the save folder.
         string runId = history.Seed;
         bool archived = runId != RunLedger.LoadedRunId;
-        if (archived)
-        {
-            // The page knows who played, and every run saved before the meter recorded a roster does not. Without this
-            // those runs would come back with correct numbers in grey rows, which is half of the same bug.
-            ArchivedRun.AdoptRoster(runId, history.Players.Select(p => (p.Id, p.Character.ToString())).ToList());
-        }
+        AdoptRosterIfArchived(history);
 
         CombatInfo? recorded = archived
             ? ArchivedRun.FightInAct(runId, act, ordinal)

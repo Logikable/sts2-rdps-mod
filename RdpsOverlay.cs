@@ -843,6 +843,15 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         // else's damage.
         if (RunHistoryView.Fight is HistoryFight fight)
         {
+            // Paged onto a run, no map point focused yet: the whole of that run, captioned like the meter's own Total.
+            if (fight.WholeRun)
+            {
+                _menu.Text = Loc.T("view.total");
+                return fight.RunId == RunLedger.LoadedRunId
+                    ? RunLedger.TotalSnapshot()
+                    : ArchivedRun.TotalSnapshot(fight.RunId ?? string.Empty);
+            }
+
             _menu.Text = fight.Caption;
             if (fight.Key is not string fightKey)
             {

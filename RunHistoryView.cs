@@ -11,8 +11,12 @@ namespace RdpsMeter;
 /// <see cref="Key"/> is null when the fight has no tally anywhere - a run from before the meter was installed, or one
 /// whose file has been pruned - which still shows as an empty meter under its own name rather than someone else's
 /// damage.
+///
+/// <see cref="WholeRun"/> marks the run as a whole rather than one fight in it: what the page shows when it pages onto a
+/// run and before any map point on it has been focused. The caption is then the meter's own "Total", read at draw time
+/// so a language switch reaches it.
 /// </summary>
-internal readonly record struct HistoryFight(string Caption, string? RunId, string? Key);
+internal readonly record struct HistoryFight(string Caption, string? RunId, string? Key, bool WholeRun = false);
 
 /// <summary>
 /// The fight the run history page is looking at, if any. The page sets this as the player moves across the map points
@@ -25,7 +29,10 @@ internal readonly record struct HistoryFight(string Caption, string? RunId, stri
 /// </summary>
 internal static class RunHistoryView
 {
-    /// <summary>The fight being looked at, or null when the page is closed or nothing on it has been focused.</summary>
+    /// <summary>
+    /// The fight being looked at - or the whole run, before a map point on it has been focused - or null when the page
+    /// is closed.
+    /// </summary>
     public static HistoryFight? Fight { get; private set; }
 
     /// <summary>The page moved onto a fight. Replaces whatever was showing before.</summary>
@@ -35,7 +42,7 @@ internal static class RunHistoryView
     }
 
     /// <summary>
-    /// Hand the meter back to its own view: the page closed, or switched to a different run. Not called when the
+    /// Hand the meter back to its own view, which is the run last played: the page closed. Not called when the
     /// player merely moves off a map point - walking the mouse over to read the numbers would otherwise take them
     /// away again.
     /// </summary>

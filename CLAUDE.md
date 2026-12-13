@@ -173,6 +173,12 @@ fight of act N on the page is the nth combat the ledger recorded for act N.
 Count *combat rooms*, not map points (one point can hold several rooms), and
 count per act so a missing early fight doesn't shift later acts.
 
+Paging onto a run (`NRunHistory.DisplayRun`, which also fires for the run the
+page opens on) shows that run's **total** until a map point is focused — the
+meter follows the run on screen, not only the fight under the cursor. Closing
+the page (`OnSubmenuHidden`) releases it back to the meter's own view, which is
+the run last played.
+
 **A lost fight never reaches `EndCombatInternal`.** The killing blow parks a
 pending loss and `ProcessPendingLoss` ends the combat by itself, so the fight a
 run died in was tallied in memory and never saved; after a restart, and on the
