@@ -164,3 +164,28 @@ internal static class CombatEndPatch
         RunLedger.EndCombat();
     }
 }
+
+/// <summary>
+/// Closes out a combat the party lost. A loss never reaches EndCombatInternal: the killing blow calls
+/// <c>CombatManager.LoseCombat</c>, which only parks a pending loss, and <c>CheckWinCondition</c> then hands it to
+/// <c>ProcessPendingLoss</c>, which ends the combat on its own and returns. So the fight a run ended on was tallied in
+/// memory and never saved - the file kept the empty copy <see cref="RunLedger.BeginCombat"/> wrote - and it came back
+/// as zeroes after a restart and on the run history page, which is the one place a run that is over gets looked at.
+///
+/// Every supported build calls ProcessPendingLoss from that one place and only with a loss pending, so the prefix
+/// needs no condition of its own. The parameter's type is internal to the game, which is why it is not read here.
+/// </summary>
+[HarmonyPatch]
+internal static class CombatLossPatch
+{
+    private static MethodBase TargetMethod()
+    {
+        return LifecycleTarget.Resolve("ProcessPendingLoss");
+    }
+
+    [HarmonyPrefix]
+    private static void ProcessPendingLossPrefix()
+    {
+        RunLedger.EndCombat();
+    }
+}
