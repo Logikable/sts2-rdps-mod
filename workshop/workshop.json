@@ -2,7 +2,7 @@
   "title": "rDPS Meter",
   "description": null,
   "visibility": null,
-  "changeNote": "0.1.42 - Run history and restarts. A solo run reopened after restarting the game showed a single row with your total instead of the card-by-card breakdown; it shows the breakdown again, and the run history page now lays each run out by its own party rather than the one you are playing. The fight a run was lost in was never saved, so it read zero after a restart and on the run history page; it is saved now (runs lost before this update cannot be recovered). Viewing a past co-op fight from the run history during combat no longer adds an extra empty row for your current character. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
+  "changeNote": "0.1.43 - The meter follows the run history page. Moving to another run on the Run History screen now shows that run's total until you hover one of its fights, instead of staying on the run you last played; leaving the screen goes back to the run you last played. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
   "tags": null,
   "dependencies": null,
   "contentDescriptors": null
