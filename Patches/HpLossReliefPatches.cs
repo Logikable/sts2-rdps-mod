@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.ValueProps;
 
@@ -53,7 +55,15 @@ namespace RdpsMeter.Patches;
 /// <c>GetDamageResults</c> runs (<see cref="HpLossCollectPatch"/>), each call starting the collection afresh, and
 /// booked when <c>ApplyDamageResults</c> starts (<see cref="HpLossCommitPatch"/>). The real hit's second computation
 /// and its application are consecutive synchronous calls, so what is pending at that moment is exactly that hit's.
-/// Older builds call the hook once, inline, per real hit, and book immediately as before.
+///
+/// Older builds have no such split, but they hand the list <c>Hook.ModifyHpLost</c> returned to
+/// <c>Hook.AfterModifyingHpLost…</c> for a real hit and for nothing else - the same gate the block side uses. So there
+/// the hook call is the collection (<see cref="HpLossHookPatch"/>), filed under that list, and booked when the list
+/// comes back (<see cref="HpLossRealPatch"/>).
+///
+/// Either way a relief seen outside a collection is never booked: it is somebody asking, not a hit. Mods that forecast
+/// the enemy's turn call these hooks on every card played, and booking those inflated Tungsten Rod while the player
+/// was only hitting monsters.
 /// </summary>
 internal static class HpLossReliefPatches
 {
@@ -68,8 +78,16 @@ internal static class HpLossReliefPatches
 
     private static bool _applied;
 
-    /// <summary>Whether a <c>GetDamageResults</c> is running, so reliefs wait for the hit to be applied.</summary>
+    /// <summary>
+    /// Whether <c>GetDamageResults</c> - before 0.114.0, <c>Hook.ModifyHpLost</c> - is running. Reliefs outside it are
+    /// ignored, and inside it wait for the hit to turn out real.
+    /// </summary>
     internal static bool Collecting;
+
+    // Before 0.114.0 only: what one Hook.ModifyHpLost call relieved, under the modifier list it returned. Weak, so a
+    // forecast's entry goes when its list does.
+    private static readonly ConditionalWeakTable<object, List<(Player Wearer, IReadOnlyList<BlockStrand> Strands)>>
+        ByModifiers = new();
 
     private static readonly List<(Player Wearer, IReadOnlyList<BlockStrand> Strands)> Pending = new();
 
@@ -82,6 +100,32 @@ internal static class HpLossReliefPatches
     internal static void EndCollecting()
     {
         Collecting = false;
+    }
+
+    /// <summary>Files what this hook call relieved under the modifier list it is returning.</summary>
+    internal static void FileUnder(object? modifiers)
+    {
+        if (modifiers != null && Pending.Count > 0)
+        {
+            ByModifiers.AddOrUpdate(modifiers, Pending.ToList());
+        }
+
+        Pending.Clear();
+    }
+
+    /// <summary>Books what was filed under a modifier list the game has just come back with, once.</summary>
+    internal static void CommitFiled(object? modifiers)
+    {
+        if (modifiers == null || !ByModifiers.TryGetValue(modifiers, out var due))
+        {
+            return;
+        }
+
+        ByModifiers.Remove(modifiers);
+        foreach ((Player wearer, IReadOnlyList<BlockStrand> strands) in due)
+        {
+            Book(wearer, strands);
+        }
     }
 
     /// <summary>Books what the hit about to be applied relieved. Called on entry to <c>ApplyDamageResults</c>.</summary>
@@ -207,6 +251,11 @@ internal static class HpLossReliefPatches
     // Parameters bound by position (__0, __1, __3) rather than name: a mod's implementation may name them differently.
     private static void Postfix(AbstractModel __instance, Creature __0, decimal __1, Creature? __3, decimal __result)
     {
+        if (!Collecting)
+        {
+            return;
+        }
+
         Creature target = __0;
         Creature? dealer = __3;
         try
@@ -229,18 +278,9 @@ internal static class HpLossReliefPatches
                     => PowerStrands(power, wearer.NetId, relieved),
                 _ => null,
             };
-            if (strands == null)
-            {
-                return;
-            }
-
-            if (Collecting)
+            if (strands != null)
             {
                 Pending.Add((wearer, strands));
-            }
-            else
-            {
-                Book(wearer, strands);
             }
         }
         catch (Exception ex)
@@ -287,7 +327,7 @@ internal static class HpLossReliefPatches
 /// <summary>
 /// Collects HP-loss reliefs while <c>CreatureCmd.GetDamageResults</c> works a hit out instead of booking them, since
 /// that method also runs for previews and, from 0.115.0, twice per real hit. See <see cref="HpLossReliefPatches"/>.
-/// Prepare-gated: the method does not exist before 0.114.0, where the hook runs once inline per real hit.
+/// Prepare-gated: the method does not exist before 0.114.0, where <see cref="HpLossHookPatch"/> collects instead.
 /// </summary>
 [HarmonyPatch]
 internal static class HpLossCollectPatch
@@ -342,6 +382,70 @@ internal static class HpLossCommitPatch
         try
         {
             HpLossReliefPatches.Commit();
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"[RdpsMeter] HP-loss relief commit: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// Before 0.114.0, collects the reliefs of one <c>Hook.ModifyHpLost</c> call and files them under the modifier list it
+/// returns. The postfix runs last because Hades Ancients relieves HP loss from a postfix of its own on this method.
+/// Prepare-gated the other way round from <see cref="HpLossCollectPatch"/>, which does this job on newer builds.
+/// </summary>
+[HarmonyPatch(typeof(Hook), nameof(Hook.ModifyHpLost))]
+internal static class HpLossHookPatch
+{
+    internal static bool Needed => AccessTools.DeclaredMethod(typeof(CreatureCmd), "GetDamageResults") == null;
+
+    private static bool Prepare()
+    {
+        return Needed;
+    }
+
+    [HarmonyPriority(Priority.First)]
+    private static void Prefix()
+    {
+        HpLossReliefPatches.BeginCollecting();
+    }
+
+    [HarmonyPriority(Priority.Last)]
+    private static void Postfix(IEnumerable<AbstractModel> modifiers)
+    {
+        HpLossReliefPatches.FileUnder(modifiers);
+    }
+
+    private static void Finalizer()
+    {
+        HpLossReliefPatches.EndCollecting();
+    }
+}
+
+/// <summary>
+/// Before 0.114.0, the game returning a <c>Hook.ModifyHpLost</c> modifier list to these two hooks is what makes that
+/// call a real hit: the damage funnel always does and nothing else has reason to. See <see cref="HpLossHookPatch"/>.
+/// </summary>
+[HarmonyPatch]
+internal static class HpLossRealPatch
+{
+    private static bool Prepare()
+    {
+        return HpLossHookPatch.Needed;
+    }
+
+    private static IEnumerable<MethodBase> TargetMethods()
+    {
+        yield return AccessTools.DeclaredMethod(typeof(Hook), nameof(Hook.AfterModifyingHpLostBeforeOsty));
+        yield return AccessTools.DeclaredMethod(typeof(Hook), nameof(Hook.AfterModifyingHpLostAfterOsty));
+    }
+
+    private static void Prefix(IEnumerable<AbstractModel> modifiers)
+    {
+        try
+        {
+            HpLossReliefPatches.CommitFiled(modifiers);
         }
         catch (Exception ex)
         {

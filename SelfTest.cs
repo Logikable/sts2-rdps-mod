@@ -1171,12 +1171,26 @@ internal static partial class SelfTest
             afterPreview = l.BlockedWith(you, name);
 #endif
 
+            // Another mod forecasting the enemy's turn asks the HP-loss hook directly, with no hit behind it - and asks
+            // again whenever a card is played. Booking those is how the rod's row grew while hitting monsters.
+            for (int i = 0; i < 3; i++)
+            {
+                Hook.ModifyHpLost(dealer.Player!.RunState, dealer.CombatState, dealer, 5m, DamageProps.monsterMove, enemy, null,
+#if STS2_0_115
+                    DamagePreviewTiming.Immediate,
+#endif
+                    HpLossHookPhase.All, out _);
+            }
+
+            decimal afterForecast = l.BlockedWith(you, name);
+
             return Report("Tungsten Rod (Blocked meter)",
                 Expect("the rod took 1 off the hit", hp0 - hp1, 4),
                 Expect("and that 1 is booked", afterHit, 1m),
                 Expect("a fully blocked hit saves nothing more", afterBlocked, 1m),
                 Expect("self-harm is not counted", afterSelf, 1m),
                 Expect("a damage preview books nothing", afterPreview, 1m),
+                Expect("nor does another mod's forecast", afterForecast, 1m),
                 Expect("none of it is damage dealt", l.DealtWith(you, name), 0m));
         }
         finally

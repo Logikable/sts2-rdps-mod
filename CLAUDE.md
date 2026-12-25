@@ -476,6 +476,12 @@ own `IModifyHpLost…Final` hooks from a postfix on `Hook.ModifyHpLost`, a
 dispatcher the meter never sees, and an override-only scan missed both of its
 models. Its methods follow the game's naming, so the name is what survives.
 
+**A relief is booked only for a real hit.** Mods that forecast the enemy's turn call
+these hooks with no hit behind them, on every card played. On 0.114.0+ a relief
+counts only inside `GetDamageResults` and is booked by `ApplyDamageResults`; before
+that it is filed under the list `Hook.ModifyHpLost` returns and booked when the game
+hands that list to `AfterModifyingHpLost…`, which it does only for a real hit.
+
 **Intangible is two mechanisms.** It caps the hit at 1 in `ModifyDamage`'s Cap
 stage, before block, and that is where its value is — so `DebuffMitigation`
 also credits player-applied powers on the **target**, not only debuffs on the
