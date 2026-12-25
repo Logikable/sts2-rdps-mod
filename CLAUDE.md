@@ -66,7 +66,7 @@ shipping — it compiles against and binds every captured `sts2.dll`.
 
 A release is compiled against `lib/sts2.dll` and runs on everything back to the
 manifest's `min_game_version`, so **anything the source touches directly has to
-exist on the oldest supported build** (0.111.0 since 0.1.37; `lib/sts2.dll` is
+exist on the oldest supported build** (0.111.1, the mainline; `lib/sts2.dll` is
 a copy of 0.111.1). A member the reference has and the oldest build does not
 compiles clean, ships, and throws `MissingMethodException` on the
 player's machine. Differences between versions go through reflection or a
