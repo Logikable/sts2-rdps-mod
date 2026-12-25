@@ -2,7 +2,7 @@
   "title": "rDPS Meter",
   "description": null,
   "visibility": null,
-  "changeNote": "0.1.44 - The fight picker follows the run history page too. While the Run History screen is open, the drop-down lists the run you are looking at - its total and its fights - and picking one shows that run's numbers instead of jumping back to your current game. Leaving the screen switches the meter back to your current game. Builds and binds against v0.111.0, v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
+  "changeNote": "0.1.45 - Two fixes. Tungsten Rod, Buffer and similar effects no longer read too high on the Blocked meter when another mod that predicts incoming damage is installed. And a damaged saved window position no longer leaves the mouse stuck as a resize cursor, which reinstalling the mod did not clear. The oldest supported game version is now v0.111.1. Builds and binds against v0.111.1, v0.113.0, v0.113.1 and v0.115.0.",
   "tags": null,
   "dependencies": null,
   "contentDescriptors": null
