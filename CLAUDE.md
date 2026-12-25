@@ -152,6 +152,12 @@ Note the asymmetry with the width above: width is pinned *by construction*
 Don't debug a stuck height by hunting for what set it — `Size` and
 `GetCombinedMinimumSize()` disagreeing is the whole bug, so print both.
 
+**NaN is under the mouse everywhere.** Every comparison with NaN is false, so
+`Mathf.Clamp` passes it through and Godot's hit test answers yes at every point: a
+control placed there takes all clicks and shows its cursor across the whole screen.
+A saved one outlives a reinstall, since the config is in `user://`. Check `IsFinite`
+on anything read from the config or the mouse before it becomes a position or size.
+
 ## Overlay persistence
 
 The window is not tied to combat. `RdpsOverlay.ShouldShow` asks the **run**

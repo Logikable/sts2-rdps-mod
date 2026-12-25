@@ -161,6 +161,7 @@ internal static partial class SelfTest
         all &= await OverkillScenario(context, dealer, enemy);
         all &= await OverlayWidthScenario(dealer, enemy);
         all &= await ResizeGripScenario(dealer, enemy);
+        all &= await BrokenPositionScenario();
         all &= await CoordinateScenario(context, dealer, enemy, applier2);
         all &= await FlexPotionScenario(context, dealer, enemy, applier2);
         all &= await MixedStrengthScenario(context, dealer, enemy, applier2);
@@ -2879,6 +2880,53 @@ internal static partial class SelfTest
             Expect("collapsed, no grip", gripShut ? 1m : 0m, 0m),
             Expect("collapsed, no gear", gearShut ? 1m : 0m, 0m),
             Expect("reset to the default width", resetWidth, 320m));
+    }
+
+    /// <summary>
+    /// A saved position that is not a number. Godot answers "is the mouse over this?" with yes everywhere for a control
+    /// placed at NaN, so the resize grip took the whole screen - every click, and its resize cursor - from launch, and
+    /// because the config outlives the mod, reinstalling did not help.
+    /// </summary>
+    private static async Task<bool> BrokenPositionScenario()
+    {
+        RdpsOverlayNode? overlay = RdpsOverlayNode.HarnessInstance;
+        if (overlay == null)
+        {
+            GD.Print("[RdpsMeter] Scenario 'Broken saved position': FAIL (no overlay in the scene tree)");
+            return false;
+        }
+
+        overlay.HarnessPlace(new Vector2(200f, 150f));
+        await Settle();
+        bool healthyGrip = overlay.HarnessGripHoveredAt(new Vector2(900f, 700f));
+
+        OverlayLayout.HarnessWriteRawPosition(new Vector2(float.NaN, float.NaN));
+        overlay.HarnessRestorePosition();
+        await Settle();
+        bool finite = overlay.HarnessPanelPosition.IsFinite();
+        bool brokenGrip = overlay.HarnessGripHoveredAt(new Vector2(900f, 700f));
+
+        // Nor may one be written: what was saved before stays.
+        OverlayLayout.SavePosition(new Vector2(200f, 150f));
+        OverlayLayout.SavePosition(new Vector2(float.NaN, 150f));
+        Vector2? kept = OverlayLayout.LoadPosition();
+
+        // A drag that hands over a mouse position that is not a number leaves the window alone.
+        overlay.HarnessPlace(new Vector2(200f, 150f));
+        float widthBefore = overlay.HarnessPanelWidth;
+        overlay.HarnessDragGrip(new Vector2(float.NaN, float.NaN));
+        await Settle();
+        bool widthKept = overlay.HarnessPanelWidth == widthBefore;
+        overlay.HarnessUseDefaultLayout();
+        overlay.HarnessPlace(new Vector2(200f, 150f));
+        await Settle();
+
+        return Report("Broken saved position",
+            Expect("a healthy grip is only in its corner", healthyGrip ? 1m : 0m, 0m),
+            Expect("the window lands somewhere real", finite ? 1m : 0m, 1m),
+            Expect("the grip does not cover the screen", brokenGrip ? 1m : 0m, 0m),
+            Expect("a broken position is never saved", kept == new Vector2(200f, 150f) ? 1m : 0m, 1m),
+            Expect("a broken drag changes nothing", widthKept ? 1m : 0m, 1m));
     }
 
     /// <summary>Waits for the overlay to redraw and its containers to re-sort, which Godot defers by a frame.</summary>

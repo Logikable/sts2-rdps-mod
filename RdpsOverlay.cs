@@ -473,14 +473,7 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         AddChild(_grip);
         ApplyMinimized();
 
-        // Restore the last-used spot if there is one; otherwise the default top-right anchoring stands.
-        if (OverlayLayout.LoadPosition() is Vector2 saved)
-        {
-            FreePosition(_panel, saved + ShiftFrom(_minimized));
-            _header.MarkDetached();
-            _clampPending = true;
-        }
-
+        RestorePosition();
         ApplyScale(_scale, keepScreenSpot: false);
 
         // The hover breakdown: a matching floating window of the same table-with-bars rows, positioned by hand and
@@ -995,6 +988,17 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
 
     internal bool HarnessGripVisible => _grip.Visible;
 
+    /// <summary>Restores the saved position the way launching the game does.</summary>
+    internal void HarnessRestorePosition() => RestorePosition();
+
+    /// <summary>Whether a mouse at this spot of the screen would be over the grip, asked the way Godot asks.</summary>
+    internal bool HarnessGripHoveredAt(Vector2 screen)
+    {
+        using var motion = new InputEventMouseMotion { Position = screen, GlobalPosition = screen };
+        GetViewport().PushInput(motion, inLocalCoords: true);
+        return GetViewport().GuiGetHoveredControl() == _grip;
+    }
+
     /// <summary>The body's shown lines, top to bottom, as each one's name and number.</summary>
     internal IReadOnlyList<(string Name, string Value)> HarnessBodyLines()
     {
@@ -1273,6 +1277,17 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
         _glyph.SetPlus(_minimized);
     }
 
+    // Restore the last-used spot if there is one; otherwise the default top-right anchoring stands.
+    private void RestorePosition()
+    {
+        if (OverlayLayout.LoadPosition() is Vector2 saved)
+        {
+            FreePosition(_panel, saved + ShiftFrom(_minimized));
+            _header.MarkDetached();
+            _clampPending = true;
+        }
+    }
+
     // The grip was grabbed. The window leaves its anchors first: anchored to the right edge it would grow leftwards,
     // away from the grip, instead of following it.
     private void OnGripStart()
@@ -1287,6 +1302,12 @@ internal sealed partial class RdpsOverlayNode : CanvasLayer
     // window goes on growing as sources are added - the default it started with.
     private void OnGripDrag(Vector2 moved)
     {
+        // Guarded for the same reason as DragHandle's move.
+        if (!moved.IsFinite())
+        {
+            return;
+        }
+
         float room = Math.Max(MinWidth, Math.Min(MaxWidth, ViewSize.X - _panel.Position.X));
         SetWidth(Mathf.Clamp(Mathf.Round(_dragStartWidth + moved.X), MinWidth, room));
 
@@ -2772,6 +2793,16 @@ internal sealed partial class DragHandle : Panel
         else if (@event is InputEventMouseMotion && _dragging)
         {
             Vector2 position = GetGlobalMousePosition() - _grabOffset;
+
+            // A window put at NaN takes the mouse everywhere on screen, and the clamp below would let NaN through. How
+            // one arises has not been seen; the mouse, read back through an inverted transform, is the one value here
+            // the meter does not compute itself.
+            if (!position.IsFinite())
+            {
+                AcceptEvent();
+                return;
+            }
+
             Vector2 viewport = _viewSize();
             position.X = Mathf.Clamp(position.X, 0f, Mathf.Max(0f, viewport.X - _target.Size.X));
             position.Y = Mathf.Clamp(position.Y, 0f, Mathf.Max(0f, viewport.Y - _target.Size.Y));

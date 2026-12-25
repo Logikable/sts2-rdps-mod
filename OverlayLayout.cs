@@ -24,9 +24,17 @@ internal static class OverlayLayout
     private const string Path = "user://rdps_meter.cfg";
     private const string Section = "overlay";
 
-    /// <summary>Both settings live in one file, so each save has to carry the other through rather than drop it.</summary>
+    /// <summary>
+    /// Both settings live in one file, so each save has to carry the other through rather than drop it. A position that
+    /// is not a number is not saved: see <see cref="LoadPosition"/>.
+    /// </summary>
     public static void SavePosition(Vector2 position)
     {
+        if (!position.IsFinite())
+        {
+            return;
+        }
+
         var config = Read();
         config.SetValue(Section, "x", position.X);
         config.SetValue(Section, "y", position.Y);
@@ -183,6 +191,17 @@ internal static class OverlayLayout
         };
     }
 
+#if RDPS_HARNESS
+    /// <summary>Writes a position with none of <see cref="SavePosition"/>'s checks, as a damaged file would hold it.</summary>
+    internal static void HarnessWriteRawPosition(Vector2 position)
+    {
+        var config = Read();
+        config.SetValue(Section, "x", position.X);
+        config.SetValue(Section, "y", position.Y);
+        config.Save(Path);
+    }
+#endif
+
     private static ConfigFile Read()
     {
         var config = new ConfigFile();
@@ -190,6 +209,12 @@ internal static class OverlayLayout
         return config;
     }
 
+    /// <summary>
+    /// Where the window was left, or null for the default corner. NaN counts as nothing saved, and has to be caught here
+    /// because clamping does not catch it: every comparison with NaN is false, so it passes through a clamp unchanged,
+    /// and Godot then finds the mouse inside a control placed there wherever it is. The resize grip covered the whole
+    /// screen that way, and since this file outlives the mod, reinstalling it brought the same position back.
+    /// </summary>
     public static Vector2? LoadPosition()
     {
         var config = new ConfigFile();
@@ -200,6 +225,7 @@ internal static class OverlayLayout
             return null;
         }
 
-        return new Vector2(config.GetValue(Section, "x").AsSingle(), config.GetValue(Section, "y").AsSingle());
+        var position = new Vector2(config.GetValue(Section, "x").AsSingle(), config.GetValue(Section, "y").AsSingle());
+        return position.IsFinite() ? position : null;
     }
 }
